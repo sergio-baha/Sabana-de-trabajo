@@ -2168,7 +2168,6 @@ export type Database = {
         | "gestor"
         | "coordinador"
         | "analista"
-        | "analista_tecnologia"
         | "estratega"
       audit_action: "insert" | "update" | "delete"
       estratega_celula: "evaluacion" | "gestion_academica" | "sostenibilidad"
@@ -2334,7 +2333,6 @@ export const Constants = {
         "gestor",
         "coordinador",
         "analista",
-        "analista_tecnologia",
         "estratega",
       ],
       audit_action: ["insert", "update", "delete"],

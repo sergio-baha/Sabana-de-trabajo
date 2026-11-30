@@ -22,8 +22,8 @@ interface SubmitReviewDialogProps {
   onOpenChange: (open: boolean) => void
   /** Si el reporte es obligatorio para quien entrega (ver requiresTimeReport). */
   requiresHours: boolean
-  /** Si hay que elegir revisor (ver requiresReviewerPick). Analista de
-   * Tecnología y quien trabaja en su propio proyecto quedan fuera. */
+  /** Si hay que elegir revisor (ver requiresReviewerPick). Quien trabaja en
+   * su propio proyecto queda fuera. */
   requiresReviewer: boolean
   reviewerOptions: ReviewerOptions
   /** El revisor ya no tiene que ser del equipo del proyecto — si no lo es,

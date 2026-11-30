@@ -33,7 +33,7 @@ import NotificationBell from "@/features/notifications/components/NotificationBe
 import OnboardingTour from "@/features/onboarding/components/OnboardingTour"
 import { useOnboarding } from "@/features/onboarding/hooks/useOnboarding"
 import { applyTheme, getSavedTheme, type Theme } from "@/lib/theme"
-import { isAnalistaTecnologia, roleLabel } from "@/lib/roles"
+import { roleLabel } from "@/lib/roles"
 import { NAV_ITEMS, SETUP_ITEMS, visibleFor } from "@/lib/navigation"
 import { signOut } from "@/features/auth/api/authApi"
 import { cn } from "@/lib/utils"
@@ -72,9 +72,6 @@ export default function AppShell() {
     await signOut()
     navigate("/login", { replace: true })
   }
-
-  const hidesMonthSwitcher =
-    isAnalistaTecnologia(profile?.role) && location.pathname.startsWith("/tareas")
 
   const visibleNav = visibleFor(NAV_ITEMS, profile?.role)
   const visibleSetup = visibleFor(SETUP_ITEMS, profile?.role)
@@ -274,16 +271,8 @@ export default function AppShell() {
             />
             <h1 className="truncate text-sm font-semibold">{currentTitle}</h1>
           </div>
-          {/* En Tareas, el Analista de Tecnología ve TODAS sus tareas sin
-              importar el mes, así que el selector no cambiaría nada y solo
-              confundiría. En Cronograma sí se mantiene: las horas que
-              registra ahí sí son de un mes concreto. */}
-          {!hidesMonthSwitcher && (
-            <>
-              <Separator orientation="vertical" className="hidden h-4 sm:block" />
-              <MonthSwitcher />
-            </>
-          )}
+          <Separator orientation="vertical" className="hidden h-4 sm:block" />
+          <MonthSwitcher />
           <div className="ml-auto">
             <NotificationBell />
           </div>

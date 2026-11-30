@@ -6,23 +6,21 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { useSessionStore } from "@/stores/sessionStore"
-import { canAssignTickets, isAnalistaTecnologia, seesTickets } from "@/lib/roles"
+import { canAssignTickets, seesTickets } from "@/lib/roles"
 import {
   useAssignTicket,
   useReleaseTicket,
-  useTakeTicket,
   useTickets,
 } from "@/features/tickets/hooks/useTicketsQueries"
-import { personInMonth } from "@/features/tickets/api/ticketsApi"
 import { useTaskAssignees } from "@/features/tasks/hooks/useTasksQueries"
 import AssignTicketDialog from "@/features/tickets/components/AssignTicketDialog"
 import type { Ticket } from "@/features/tickets/api/ticketsApi"
 
 // La bandeja de la mesa de ayuda.
 //
-// Un ticket entra SIN DUEÑO y le sale a todo Analista de Tecnología: esa es
-// la diferencia con el tablero, donde cada quien ve lo suyo. Acá se ve la
-// cola compartida y se decide quién atiende qué.
+// Un ticket entra SIN DUEÑO y el Coordinador o el Administrador lo asignan a
+// cualquiera del equipo: esa es la diferencia con el tablero, donde cada
+// quien ve lo suyo. Acá se ve la cola compartida y se decide quién atiende qué.
 //
 // No hay filtro de mes. El trabajo de soporte no se corta por mes — el mes
 // del ticket es un detalle de implementación (`tasks.month_id` es NOT NULL) y
@@ -34,7 +32,6 @@ export default function TicketsPage() {
   const { data: tickets, isLoading } = useTickets(canSee)
   const { data: assignees } = useTaskAssignees(null, { allMonths: true })
 
-  const takeTicket = useTakeTicket()
   const releaseTicket = useReleaseTicket()
   const assignTicket = useAssignTicket()
 
@@ -54,20 +51,6 @@ export default function TicketsPage() {
     }
   }, [tickets, assigneeByTask])
 
-  // Tomar exige MI fila de roster del mes DEL TICKET, no la del mes activo.
-  // Si no la tengo, el ticket aterrizó en un mes donde no estoy en el roster
-  // y hay que avisarlo en vez de fallar con un error de llave foránea.
-  async function handleTake(ticket: Ticket) {
-    if (!profile) return
-    const personId = await personInMonth(ticket.month_id, profile.id)
-    if (!personId) {
-      throw new Error(
-        "No tienes fila en el roster del mes de este ticket. Pídele a un administrador que te agregue."
-      )
-    }
-    takeTicket.mutate([ticket.id, ticket.month_id, personId])
-  }
-
   if (!canSee) return null
 
   return (
@@ -76,7 +59,7 @@ export default function TicketsPage() {
         icon={LifeBuoy}
         eyebrow="Soporte"
         title="Mesa de ayuda"
-        description="Tickets que llegan por correo a soporte. Entran sin dueño: tómalos o repártelos."
+        description="Tickets que llegan por correo a soporte. Entran sin dueño: asígnalos a quien corresponda."
         stats={[
           { label: "Sin atender", value: sinDueno.length },
           { label: "En curso", value: atendidos.length },
@@ -107,11 +90,6 @@ export default function TicketsPage() {
                 </p>
               </div>
               <div className="flex shrink-0 gap-2">
-                {isAnalistaTecnologia(profile?.role) && (
-                  <Button size="sm" onClick={() => handleTake(ticket)}>
-                    Tomar
-                  </Button>
-                )}
                 {canAssignTickets(profile?.role) && (
                   <Button size="sm" variant="outline" onClick={() => setTicketToAssign(ticket)}>
                     <UserPlus /> Asignar

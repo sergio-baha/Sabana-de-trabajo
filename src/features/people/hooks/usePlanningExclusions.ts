@@ -9,8 +9,6 @@ import type { AppRole } from "@/types/database.types"
 //     no se reparte en la sábana, así que ni ocupan columna en la grilla ni
 //     suman capacidad en el Dashboard (si sumaran, el equipo aparecería con
 //     cientos de horas libres que nadie va a trabajar).
-//   · Analista de Tecnología — gestiona su propio trabajo y no participa del
-//     reparto del mes.
 //   · Coordinador — reparte tickets y supervisa, no ejecuta. Mismo criterio
 //     que Gestor y Administrador: si sumara capacidad, el equipo aparecería
 //     con horas libres que nadie va a trabajar.
@@ -23,7 +21,6 @@ const EXCLUDED_ROLES: AppRole[] = [
   "administrador",
   "coordinador",
   "estratega",
-  "analista_tecnologia",
 ]
 
 // Ids de las personas del mes que no entran en la planeación de horas.

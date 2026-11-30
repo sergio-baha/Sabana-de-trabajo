@@ -8,9 +8,9 @@ export type Ticket = Database["public"]["Tables"]["tasks"]["Row"]
 // entre varios proyectos, `ticket_number is not null` sigue siendo cierto y
 // esta consulta no cambia.
 //
-// Sin filtro de mes, igual que el tablero del Analista de Tecnología: el
-// trabajo de soporte no se corta por mes. RLS ya acota el resultado —
-// tickets para quien es de soporte, nada para el resto.
+// Sin filtro de mes: el trabajo de soporte no se corta por mes. RLS ya acota
+// el resultado — la bandeja completa para Coordinador y Administrador, nada
+// para el resto.
 export async function listTickets(): Promise<Ticket[]> {
   const { data, error } = await supabase
     .from("tasks")
@@ -21,47 +21,21 @@ export async function listTickets(): Promise<Ticket[]> {
   return data
 }
 
-// La fila de roster de una cuenta EN UN MES CONCRETO.
-//
-// Hace falta porque `task_assignees.person_id` apunta a `people`, que es por
-// mes: para tomar un ticket de agosto necesito MI fila de agosto, no la del
-// mes que tenga seleccionado en el encabezado. Y la bandeja mezcla meses,
-// porque el trabajo de soporte no se corta por mes.
-export async function personInMonth(monthId: string, profileId: string): Promise<string | null> {
-  const { data, error } = await supabase
-    .from("people")
-    .select("id")
-    .eq("month_id", monthId)
-    .eq("profile_id", profileId)
-    .maybeSingle()
-  if (error) throw error
-  return data?.id ?? null
-}
-
-// Candidatos a atender un ticket: el roster de ese mes que además tenga
-// cuenta de Analista de Tecnología. Se cruza contra `profiles` porque el rol
-// vive allí y `people` es solo la fila del mes.
-export async function listSupportPeople(
+// Candidatos a atender un ticket: cualquiera del roster de ese mes con cuenta
+// activa. Se cruza contra `profiles` porque la cuenta es la que dice si la
+// persona sigue en el equipo; `people` es solo la fila del mes.
+export async function listTicketCandidates(
   monthId: string
 ): Promise<{ id: string; name: string }[]> {
   const { data, error } = await supabase
     .from("people")
-    .select("id, name, profiles!inner(role, is_active)")
+    .select("id, name, profiles!inner(is_active)")
     .eq("month_id", monthId)
-    .eq("profiles.role", "analista_tecnologia")
+    .eq("status", "activo")
     .eq("profiles.is_active", true)
+    .order("name")
   if (error) throw error
   return (data ?? []).map((p) => ({ id: p.id, name: p.name }))
-}
-
-// Tomar un ticket para sí mismo. La política verifica que `person_id`
-// corresponda a auth.uid(), así que pasar la fila de otro no es un riesgo de
-// seguridad — es un error que rebota.
-export async function takeTicket(taskId: string, monthId: string, personId: string) {
-  const { error } = await supabase
-    .from("task_assignees")
-    .insert({ task_id: taskId, month_id: monthId, person_id: personId })
-  if (error) throw error
 }
 
 // Asignar a un tercero (Coordinador y Administrador). Reemplaza al
@@ -80,8 +54,8 @@ export async function assignTicket(taskId: string, monthId: string, personId: st
   if (error) throw error
 }
 
-// Devolver a la bandeja. Se usa cuando alguien tomó un ticket que no le
-// correspondía; el ticket vuelve a quedar sin dueño y visible para todos.
+// Devolver a la bandeja. Se usa cuando un ticket se asignó a quien no le
+// correspondía; vuelve a quedar sin dueño, a la espera de repartirse.
 export async function releaseTicket(taskId: string) {
   const { error } = await supabase.from("task_assignees").delete().eq("task_id", taskId)
   if (error) throw error

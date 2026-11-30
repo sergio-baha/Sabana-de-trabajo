@@ -229,8 +229,8 @@ export default function DistribucionPage() {
 
   const activePosition = useRef<{ rowIdx: number; columnKey: string } | null>(null)
 
-  // El Analista de Tecnología no entra en el reparto de horas del mes, así
-  // que tampoco ocupa columna en la grilla — mismo criterio que el Dashboard.
+  // Solo el Analista entra en el reparto de horas del mes; el resto de roles
+  // no ocupa columna en la grilla — mismo criterio que el Dashboard.
   const excludedPersonIds = usePlanningExclusions(activeMonthId)
 
   const visiblePeople = useMemo(

@@ -12,8 +12,7 @@ interface RoleRouteProps {
 // permisos llegue a una pantalla cuyas acciones el backend rechazaría.
 //
 // El destino del rebote depende del rol: mandar a todos a /dashboard dejaría
-// rebotando indefinidamente al Analista de Tecnología, que tampoco tiene
-// acceso a esa ruta.
+// rebotando indefinidamente al Estratega, que no tiene acceso a esa ruta.
 export default function RoleRoute({ allow }: RoleRouteProps) {
   const profile = useSessionStore((s) => s.profile)
 

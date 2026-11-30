@@ -4,7 +4,6 @@ import {
   assignTicket,
   listTickets,
   releaseTicket,
-  takeTicket,
 } from "@/features/tickets/api/ticketsApi"
 import { tasksKeys } from "@/features/tasks/hooks/useTasksQueries"
 
@@ -39,9 +38,6 @@ function useTicketMutation<T extends unknown[]>(
     onError: (error: Error) => toast.error(error.message),
   })
 }
-
-export const useTakeTicket = () =>
-  useTicketMutation(takeTicket, "El ticket es tuyo. Ya lo ves en tu tablero.")
 
 export const useAssignTicket = () => useTicketMutation(assignTicket, "Ticket asignado.")
 

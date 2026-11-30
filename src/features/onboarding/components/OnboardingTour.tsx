@@ -24,9 +24,8 @@ interface TourStep {
 }
 
 // Recorrido de bienvenida. Se arma con los MISMOS módulos que ve la persona
-// (visibleFor sobre su rol), así que un Analista de Tecnología recibe un
-// recorrido de tres pasos y no uno que le promete pantallas que no puede
-// abrir.
+// (visibleFor sobre su rol), así que un Estratega recibe un recorrido corto
+// y no uno que le promete pantallas que no puede abrir.
 //
 // Además de contar, muestra: cada paso de módulo navega a su pantalla y
 // resalta su ítem en la barra, de modo que se lee la explicación con la

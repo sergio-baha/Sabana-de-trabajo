@@ -30,9 +30,8 @@ export const tasksKeys = {
   assigneesAllMonths: () => ["task_assignees", "__all-months__"] as const,
 }
 
-// `allMonths` ignora el mes activo y trae todo lo visible. Es para el
-// Analista de Tecnología, cuyo trabajo no se corta por mes; RLS ya acota el
-// resultado a sus propias tareas.
+// `allMonths` ignora el mes activo y trae todo lo visible. Es para la mesa
+// de ayuda, cuyo trabajo no se corta por mes; RLS ya acota el resultado.
 export function useTasks(monthId: string | null, options?: { allMonths?: boolean }) {
   const allMonths = options?.allMonths ?? false
   return useQuery({

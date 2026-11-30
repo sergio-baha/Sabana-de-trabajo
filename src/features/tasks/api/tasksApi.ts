@@ -12,9 +12,9 @@ export type TaskAssignee = Database["public"]["Tables"]["task_assignees"]["Row"]
 // reordenamientos antes de que los decimales se agoten.
 const ORDER_GAP = 1000
 
-// `monthId: null` trae las tareas de TODOS los meses. Lo usa el Analista de
-// Tecnología, cuyo trabajo no se organiza por mes: RLS ya acota el resultado
-// a lo suyo, así que "sin filtro de mes" no expone nada de más.
+// `monthId: null` trae las tareas de TODOS los meses. Lo usa la mesa de
+// ayuda, cuyo trabajo no se organiza por mes: RLS ya acota el resultado a lo
+// visible, así que "sin filtro de mes" no expone nada de más.
 export async function listTasks(monthId: string | null): Promise<Task[]> {
   let query = supabase.from("tasks").select("*")
   if (monthId) query = query.eq("month_id", monthId)

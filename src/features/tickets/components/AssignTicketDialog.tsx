@@ -7,7 +7,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
-import { listSupportPeople, type Ticket } from "@/features/tickets/api/ticketsApi"
+import { listTicketCandidates, type Ticket } from "@/features/tickets/api/ticketsApi"
 
 interface Props {
   ticket: Ticket | null
@@ -23,8 +23,8 @@ interface Props {
 // foránea justo al confirmar — el peor momento para enterarse.
 export default function AssignTicketDialog({ ticket, onOpenChange, onAssign }: Props) {
   const { data: candidates, isLoading } = useQuery({
-    queryKey: ["support-people", ticket?.month_id],
-    queryFn: () => listSupportPeople(ticket!.month_id),
+    queryKey: ["ticket-candidates", ticket?.month_id],
+    queryFn: () => listTicketCandidates(ticket!.month_id),
     enabled: Boolean(ticket),
   })
 
@@ -34,8 +34,7 @@ export default function AssignTicketDialog({ ticket, onOpenChange, onAssign }: P
         <DialogHeader>
           <DialogTitle>Asignar el ticket #{ticket?.ticket_number}</DialogTitle>
           <DialogDescription>
-            Solo aparecen los Analistas de Tecnología que están en el roster del mes de este
-            ticket.
+            Aparece todo el equipo activo del mes de este ticket.
           </DialogDescription>
         </DialogHeader>
 
@@ -43,8 +42,8 @@ export default function AssignTicketDialog({ ticket, onOpenChange, onAssign }: P
           <p className="text-sm text-muted-foreground">Cargando…</p>
         ) : !candidates?.length ? (
           <p className="text-sm text-muted-foreground">
-            Nadie del equipo de soporte tiene fila en el roster de ese mes. Agrégalo desde
-            Personas y vuelve a intentarlo.
+            Nadie activo tiene fila en el roster de ese mes. Activa la cuenta de quien lo
+            vaya a atender en Configuración › Usuarios y vuelve a intentarlo.
           </p>
         ) : (
           <div className="flex flex-col gap-2">

@@ -50,10 +50,10 @@ export default function DashboardPage() {
     isAdmin(profile?.role)
   )
 
-  // El Dashboard mide la planeación del equipo, y el Analista de Tecnología
-  // queda fuera de ella. Dejar sus horas adentro inflaba la capacidad total
-  // y lo hacía aparecer en "Requiere atención" por un desajuste que nadie va
-  // a resolver desde la grilla.
+  // El Dashboard mide la planeación del equipo: quien no recibe horas en la
+  // sábana (Gestor, Coordinador…) queda fuera. Dejar sus horas adentro
+  // inflaría la capacidad total y lo haría aparecer en "Requiere atención"
+  // por un desajuste que nadie va a resolver desde la grilla.
   const excludedPersonIds = usePlanningExclusions(activeMonthId)
 
   // El panel de ejecución se arma en el cliente con las tarjetas del mes: el

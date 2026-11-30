@@ -87,7 +87,6 @@ Deno.serve(async (req) => {
       "coordinador",
       "estratega",
       "analista",
-      "analista_tecnologia",
     ]
     if (!ROLES_ASIGNABLES.includes(role)) {
       return jsonResponse({ error: `Rol inválido: ${role}` }, 400)

@@ -78,9 +78,9 @@ export const router = createBrowserRouter([
         element: <AppShell />,
         children: [
           { index: true, element: <HomeRedirect /> },
-          // Módulos accesibles a todos los roles. El Analista de Tecnología
-          // solo entra aquí: RLS le devuelve únicamente su propio trabajo,
-          // así que las pantallas son las mismas para todos.
+          // Módulos de trabajo de cada quien: RLS le devuelve a cada rol
+          // solo lo que le toca ver, así que las pantallas son las mismas
+          // para todos.
           {
             path: "tareas",
             lazy: lazyPage(() => import("@/features/tasks/pages/TareasPage")),
@@ -116,7 +116,7 @@ export const router = createBrowserRouter([
             ],
           },
           // Módulos de planeación de todo el equipo: quedan fuera del
-          // alcance del Analista de Tecnología, que no ve el trabajo ajeno.
+          // alcance del Estratega, cuyo módulo es Gobernanza.
           {
             element: <RoleRoute allow={TEAM_WIDE_ROLES} />,
             children: [

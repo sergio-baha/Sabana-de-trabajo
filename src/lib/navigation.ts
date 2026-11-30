@@ -33,7 +33,7 @@ export interface NavItem {
 // Los roles que trabajan la operación del día a día. El Estratega NO está:
 // no tiene tablero ni cronograma propios, solo gobierna el portafolio. Si
 // algún día se le abre un módulo operativo, se agrega aquí explícitamente.
-export const ALL_ROLES: AppRole[] = [...TEAM_WIDE_ROLES, "analista_tecnologia"]
+export const ALL_ROLES: AppRole[] = TEAM_WIDE_ROLES
 
 // Fuente única de la navegación: la barra lateral, los títulos del header y
 // el recorrido de bienvenida leen de aquí. Antes las listas vivían dentro de
@@ -74,9 +74,9 @@ export const NAV_ITEMS: NavItem[] = [
     icon: LifeBuoy,
     allow: TICKET_ROLES,
     description:
-      "Los tickets que llegan por correo a soporte. Entran sin dueño y le salen a todo el equipo de tecnología: el primero que pueda lo toma, o el Coordinador lo reparte.",
+      "Los tickets que llegan por correo a soporte. Entran sin dueño y el Coordinador o el Administrador los asignan a quien corresponda del equipo.",
     tips: [
-      "Un ticket sin dueño lo puede tomar cualquiera del equipo de soporte.",
+      "Un ticket sin dueño se asigna a cualquier persona del equipo del mes.",
       "Al pasarlo a Completada, el solicitante recibe el correo de cierre.",
     ],
   },

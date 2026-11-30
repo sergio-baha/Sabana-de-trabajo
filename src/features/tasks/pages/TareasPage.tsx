@@ -31,11 +31,10 @@ import {
 } from "@/features/projects/hooks/useProjectsQueries"
 import { usePeople } from "@/features/people/hooks/usePeopleQueries"
 import { usePeopleByRole } from "@/features/people/hooks/usePeopleByRole"
-import { useMonths } from "@/features/months/hooks/useMonthsQueries"
 import { useMyPerson } from "@/features/schedule/hooks/useMyPerson"
 import { useActiveMonthStore } from "@/stores/activeMonthStore"
 import { useSessionStore } from "@/stores/sessionStore"
-import { canManageTasks, isAnalistaTecnologia, writesOwnWorkOnly } from "@/lib/roles"
+import { canManageTasks, writesOwnWorkOnly } from "@/lib/roles"
 import type { TaskStatus } from "@/types/database.types"
 
 const ALL = "all"
@@ -52,26 +51,19 @@ export default function TareasPage() {
   // A diferencia de la grilla de horas, las tareas NO dependen del estado
   // del mes: un mes cerrado congela la contabilidad, no el trabajo.
   //
-  // En Tareas los dos roles de analista quedan equivalentes: ambos ven y
-  // escriben solo sus propias tarjetas (tasks_select_scoped usa
-  // is_analista_role, no is_analista_tecnologia). `restrictedToSelf` es
-  // alias de `writesOwn` a propósito, para que el día que un rol nuevo
-  // "escriba lo suyo" sin estar acotado en lectura, este archivo tenga que
-  // decidirlo explícitamente en vez de heredarlo en silencio.
+  // El Analista ve y escribe solo sus propias tarjetas (tasks_select_scoped
+  // usa is_analista_role). `restrictedToSelf` es alias de `writesOwn` a
+  // propósito, para que el día que un rol nuevo "escriba lo suyo" sin estar
+  // acotado en lectura, este archivo tenga que decidirlo explícitamente en
+  // vez de heredarlo en silencio.
   const writesOwn = writesOwnWorkOnly(profile?.role)
   const restrictedToSelf = writesOwn
   const { myPerson } = useMyPerson(activeMonthId)
 
-  // El Analista de Tecnología no organiza su trabajo por mes: ve todas sus
-  // tareas de una vez, con el mes como etiqueta en cada tarjeta. RLS ya
-  // acota el resultado a lo suyo, así que quitar el filtro no expone nada.
-  const ignoresMonths = isAnalistaTecnologia(profile?.role)
-
-  const { data: tasks, isLoading } = useTasks(activeMonthId, { allMonths: ignoresMonths })
+  const { data: tasks, isLoading } = useTasks(activeMonthId)
   const { data: projects } = useProjects()
   const { data: people } = usePeople(activeMonthId)
-  const { data: taskAssignees } = useTaskAssignees(activeMonthId, { allMonths: ignoresMonths })
-  const { data: months } = useMonths()
+  const { data: taskAssignees } = useTaskAssignees(activeMonthId)
   const { data: projectManagers } = useProjectManagers()
   const { data: projectMembers } = useProjectMembers()
   const peopleByRole = usePeopleByRole(people)
@@ -97,12 +89,6 @@ export default function TareasPage() {
     myPersonId: myPerson?.id,
   })
 
-  // Solo se pasa en modo "todos los meses": es lo que le dice a las vistas
-  // que pinten la etiqueta, y evita ruido cuando el mes ya es el del filtro.
-  const monthNameById = useMemo(() => {
-    if (!ignoresMonths) return undefined
-    return new Map((months ?? []).map((m) => [m.id, m.name]))
-  }, [ignoresMonths, months])
   const deleteTask = useDeleteTask()
   useRealtimeTasks(activeMonthId)
 
@@ -211,11 +197,7 @@ export default function TareasPage() {
         icon={KanbanSquare}
         eyebrow="Mi trabajo"
         title="Tareas"
-        description={
-          ignoresMonths
-            ? "Todas tus tareas, de todos los meses."
-            : "Tablero y backlog de work items del mes activo."
-        }
+        description="Tablero y backlog de work items del mes activo."
         stats={[
           { label: "En total", value: counters.total },
           { label: "En curso", value: counters.inProgress },
@@ -278,8 +260,8 @@ export default function TareasPage() {
             ))}
           </SelectContent>
         </Select>
-        {/* Un Analista de Tecnología solo recibe sus propias tareas desde
-            la base: filtrar por persona no tendría nada que filtrar. */}
+        {/* Un Analista solo recibe sus propias tareas desde la base:
+            filtrar por persona no tendría nada que filtrar. */}
         {!restrictedToSelf && (
           <Select value={personFilter} onValueChange={setPersonFilter}>
             <SelectTrigger className="w-48">
@@ -328,7 +310,6 @@ export default function TareasPage() {
               tasks={filtered}
               projects={projects ?? []}
               assigneesByTask={assigneesByTask}
-              monthNameById={monthNameById}
               awaitingMyReview={awaitingMyReview}
               onRequestReview={handleRequestReview}
               onRequestReturn={handleRequestReturn}
@@ -346,7 +327,6 @@ export default function TareasPage() {
                   allTasks={tasks ?? []}
                   projects={projects ?? []}
                   assigneesByTask={assigneesByTask}
-                  monthNameById={monthNameById}
                   onRequestReview={handleRequestReview}
                   onRequestReturn={handleRequestReturn}
                   canWrite={canWrite}

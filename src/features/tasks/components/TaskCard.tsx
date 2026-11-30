@@ -145,9 +145,9 @@ export default function TaskCard({
       <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
         <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: projectColor }} />
         <span className="truncate">{projectName}</span>
-        {/* Solo aparece en la vista sin filtro de mes (Analista de
-            Tecnología): ahí conviven tarjetas de varios meses y el título
-            por sí solo no las distingue. */}
+        {/* Solo aparece en una vista sin filtro de mes: ahí conviven
+            tarjetas de varios meses y el título por sí solo no las
+            distingue. */}
         {monthLabel && (
           <Badge variant="outline" className="ml-auto shrink-0 px-1.5 py-0 text-[10px] font-normal">
             {monthLabel}
