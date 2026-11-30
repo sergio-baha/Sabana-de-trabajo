@@ -1,8 +1,10 @@
 # Distribución de Trabajo
 
-Plataforma para administrar la asignación mensual de horas de cada colaborador
-entre proyectos: vista tipo Excel con autoguardado, control de acceso por
-rol, auditoría completa, reportes exportables y duplicación de meses.
+Plataforma de CEINFES para planear la asignación mensual de horas de cada
+colaborador entre proyectos ("la Sábana") y seguir su ejecución: grilla tipo
+Excel con autoguardado, tablero de tareas con circuito de revisión, registro
+diario de horas reales, mesa de ayuda, gobernanza del portafolio, reportes
+exportables y auditoría completa.
 
 ## Stack
 
@@ -15,32 +17,34 @@ rol, auditoría completa, reportes exportables y duplicación de meses.
 | Estado UI | Zustand |
 | Gráficos | Recharts |
 | Exportar | write-excel-file (Excel), @react-pdf/renderer (PDF) |
-| Backend | Supabase (Postgres, Auth, RLS, Realtime, Edge Functions) |
+| Backend | Supabase (Postgres, Auth, RLS, Realtime, Edge Functions, pg_cron) |
+| Correo y calendario | Microsoft Graph |
 | Hosting | Cloudflare Pages |
 
 ## Módulos
 
-1. **Dashboard** — mes activo, totales, sobreasignaciones, últimos cambios.
-2. **Distribución de trabajo** — grilla personas × proyectos, autoguardado, verde/amarillo/rojo.
-3. **Tareas** — tablero kanban y backlog de work items (tipo, prioridad, jerarquía, etiquetas), estilo Azure DevOps Boards.
+1. **Dashboard** — mes activo, capacidad, sobreasignaciones, planeado vs. ejecutado.
+2. **Sábana** (`/distribucion`) — grilla proyectos (y subproyectos) × personas, autoguardado, semáforo verde/amarillo/rojo, actividades y comentarios por celda.
+3. **Tareas** — tablero kanban y backlog estilo Azure DevOps Boards, con entrega a revisión (horas reales + revisor) y devolución con motivo.
 4. **Cronograma** — Gantt de tareas y calendario de horas por día, por persona.
-5. **Gestión de meses** — crear, duplicar (copia personas/proyectos/horas), cerrar, archivar, versiones restaurables.
-6. **Gestión de proyectos** — CRUD, color, gerente responsable.
-7. **Gestión de personas** — CRUD, cargo, horas disponibles, estado, cuenta vinculada.
-8. **Configuración** — datos de la empresa, horas por defecto, usuarios, invitaciones.
-9. **Comentarios** — hilo por celda, respuestas.
-10. **Reportes** — resumen ejecutivo, gráficos, exportar a Excel/PDF.
+5. **Proyectos** — portafolio durable: subproyectos, fases, equipo, gerente, presupuesto y gastos.
+6. **Mesa de ayuda** — tickets que llegan por correo, repartidos por Coordinador y Administrador.
+7. **Gobernanza** — ejecución presupuestal por gestor y pipeline comercial (Doble Diamante).
+8. **Reportes** — resumen ejecutivo, gráficos, exportar a Excel/PDF.
+9. **Registro diario** — formulario por enlace de correo para las horas reales del día, con reuniones de Outlook sugeridas.
+10. **Meses** — crear, duplicar, liberar al equipo, cerrar, archivar, versiones restaurables (solo Administrador).
 11. **Historial** — auditoría completa de cambios (solo Administrador).
+12. **Configuración** — empresa, usuarios, invitaciones, tarifas, bandeja de correos, recordatorio de tiempos.
+
+El equipo de cada mes no se administra a mano: lo dictan las cuentas activas.
 
 ## Roles
 
-- **Administrador**: todo, incluida gestión de usuarios y auditoría.
-- **Gestor**: edita horas, proyectos, personas, meses; no administra usuarios.
-- **Analista**: consulta, filtra, busca y comenta; no edita horas. Gestiona
-  sus propias tareas y puede crear proyectos.
-- **Analista de Tecnología**: solo Tareas y Cronograma, y solo lo asignado a
-  él — no ve el trabajo del resto del equipo. Requiere que su cuenta esté
-  vinculada a una persona del roster (Personas → Cuenta vinculada).
+- **Administrador**: todo, incluida gestión de usuarios, meses, tarifas y auditoría.
+- **Gestor**: reparte horas y actividades, gestiona proyectos y tareas mientras el mes esté abierto.
+- **Coordinador**: supervisa el trabajo del equipo y reparte los tickets de la mesa de ayuda; no toca horas ni meses.
+- **Estratega**: solo Gobernanza.
+- **Analista**: ve la planeación del equipo y gestiona únicamente sus propias tareas; no edita horas ni ve costos.
 
 La seguridad real vive en las políticas RLS de `supabase/migrations/`, no en
 la UI — el frontend solo oculta acciones que el backend rechazaría de todos
@@ -61,7 +65,7 @@ Pages): [`docs/INSTALACION.md`](docs/INSTALACION.md).
 Documentación completa del proyecto (módulos, reglas de negocio,
 convenciones para extenderlo): [`docs/DOCUMENTACION.md`](docs/DOCUMENTACION.md).
 
-Arquitectura, modelo de datos y matriz de permisos:
+Arquitectura, modelo de datos y permisos:
 [`docs/ARQUITECTURA.md`](docs/ARQUITECTURA.md).
 
 ## Scripts
@@ -75,12 +79,14 @@ Arquitectura, modelo de datos y matriz de permisos:
 
 ## Línea gráfica
 
-Paleta de marca CEINFES (variables CSS en `src/index.css`, modo claro/oscuro):
+Sistema de diseño compartido con Experia (`Experia-Design-System.md`),
+implementado como variables CSS en `src/index.css` con modo claro/oscuro.
+Paleta de marca CEINFES:
 
-- Morado Formación `#5E4F9C` — primario
-- Azul Pensamiento `#3A5BA7` — secundario
-- Verde Transformación `#024B4E` — terciario
-- Naranja `#EC671A` — acento
+- Naranja `#EC671A` — primario
+- Morado Formación `#5E4F9C` — acento
+- Azul Pensamiento `#3A5BA7`
+- Verde Transformación `#024B4E`
 
 Los colores de estado de la grilla (verde/amarillo/rojo) son un set
 semántico aparte, elegido para no confundirse con los tonos de marca.

@@ -121,17 +121,18 @@ npm run dev
 
 ## 9. Después del primer despliegue
 
-- Crea los meses, personas y proyectos iniciales desde la app (o duplica un
-  mes de prueba con datos).
 - Invita al resto del equipo desde Configuración → Invitaciones — cada
   invitación envía un correo de Supabase con un enlace para fijar
-  contraseña.
-- Si invitas a alguien como **Analista de Tecnología**, vincula además su
-  cuenta con su fila del roster en Personas → editar → **Cuenta vinculada**.
-  Sin ese vínculo no verá ninguna tarea ni su cronograma: las políticas RLS
-  acotan lo que lee a las filas donde figura como responsable, y sin
-  `people.profile_id` no hay ninguna. El vínculo se conserva al duplicar el
-  mes.
+  contraseña. Cada cuenta activa entra sola al equipo de los meses abiertos,
+  ya vinculada a su fila (`people.profile_id`): no hay roster que mantener a
+  mano.
+- Crea los meses desde la app (Meses → Nuevo mes, o Duplicar uno existente)
+  y los proyectos desde Proyectos o desde la Sábana. Un mes **no** se crea
+  por SQL: al nacer arma su equipo con una función que exige sesión de
+  Administrador.
+- Para usar correo y calendario, sigue [`MICROSOFT_365.md`](MICROSOFT_365.md)
+  y despliega el resto de Edge Functions (`email-to-task`, `outbox-worker`,
+  `daily-time-request`, `graph-calendar-sync`, `time-log`).
 - Considera restringir el CORS del Edge Function `invite-user` (hoy usa
   `Access-Control-Allow-Origin: *`) al dominio final de Cloudflare Pages
   una vez lo conozcas — no es una vulnerabilidad (la función valida el rol

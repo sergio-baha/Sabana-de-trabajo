@@ -5,21 +5,26 @@ cómo se opera y qué reglas de negocio están codificadas dónde.
 
 Complementos (no repiten lo que hay aquí, lo amplían):
 
+- [`ARQUITECTURA.md`](ARQUITECTURA.md) — modelo de datos (ERD), RLS y RPCs.
 - [`INSTALACION.md`](INSTALACION.md) — puesta en marcha paso a paso.
-- [`ARQUITECTURA.md`](ARQUITECTURA.md) — ERD completo y detalle de RLS.
+- [`MICROSOFT_365.md`](MICROSOFT_365.md) — app registration para correo y calendario.
+- [`PLAN_BOT_TIEMPOS.md`](PLAN_BOT_TIEMPOS.md) — diseño del registro diario de tiempos.
 - [`../README.md`](../README.md) — resumen corto para quien llega al repo.
 
 ---
 
 ## 1. Qué es
 
-Plataforma para planificar cuántas horas dedica cada colaborador a cada
-proyecto, mes a mes. Sustituye la sábana de Excel que se llevaba a mano:
-una grilla personas × proyectos con autoguardado, y alrededor de ella el
-control de acceso, la auditoría, los reportes y el seguimiento de tareas.
+Plataforma de CEINFES para planificar cuántas horas dedica cada colaborador a
+cada proyecto, mes a mes, y seguir la ejecución de ese plan. Sustituye la
+sábana de Excel que se llevaba a mano: una grilla proyectos × personas con
+autoguardado ("la Sábana"), y alrededor de ella el tablero de tareas con
+circuito de revisión, el cronograma, el registro diario de horas reales, la
+mesa de ayuda, la gobernanza del portafolio, los reportes y la auditoría.
 
-La unidad de trabajo es el **mes**. Todo lo demás (personas, proyectos,
-horas, tareas) pertenece a un mes concreto.
+La unidad de planeación es el **mes**: el equipo de cada mes, sus horas y sus
+tareas pertenecen a un mes concreto. Los **proyectos**, en cambio, son
+durables y atraviesan los meses.
 
 ## 2. Stack
 
@@ -31,13 +36,16 @@ horas, tareas) pertenece a un mes concreto.
 | Estado servidor | TanStack Query |
 | Estado UI | Zustand |
 | Formularios | react-hook-form + zod |
+| Editor de texto | Tiptap |
 | Gráficos | Recharts |
 | Exportar | write-excel-file (Excel), @react-pdf/renderer (PDF) |
-| Backend | Supabase (Postgres, Auth, RLS, Realtime, Edge Functions) |
+| Backend | Supabase (Postgres, Auth, RLS, Realtime, Storage, Edge Functions, pg_cron) |
+| Correo y calendario | Microsoft Graph (app registration en Entra ID) |
 | Hosting | Cloudflare Pages |
 
 Scripts: `npm run dev`, `npm run build` (type-check + build),
-`npm run preview`, `npm run lint` (oxlint).
+`npm run preview`, `npm run lint` (oxlint). No hay suite de pruebas
+automatizadas: `npm run build` es la verificación.
 
 ## 3. Estructura del repositorio
 
@@ -47,8 +55,8 @@ src/
   app/providers.tsx  QueryClientProvider, TooltipProvider, Toaster
   components/ui/     primitivas shadcn
   components/shared/ AppShell, MonthSwitcher, ConfirmDialog, NoActiveMonth…
-  stores/            sessionStore (sesión/perfil), activeMonthStore (mes activo)
-  lib/               supabaseClient, roles, theme, utils
+  stores/            sessionStore, activeMonthStore, onboardingStore
+  lib/               supabaseClient, roles, navigation, theme, utils
   types/             database.types.ts (tipos del esquema + alias de enums)
   features/<módulo>/
     api/         llamadas a Supabase
@@ -58,7 +66,8 @@ src/
     pages/
 supabase/
   migrations/        esquema, RLS, triggers, vistas y RPCs (en orden)
-  functions/         Edge Functions (invite-user)
+  functions/         Edge Functions (Deno)
+  *.sql              scripts operativos de una sola vez (cargas, diagnósticos)
 docs/
 ```
 
@@ -67,6 +76,9 @@ Cada módulo de negocio es una carpeta en `src/features/`. La convención
 conoce React, los `hooks` envuelven TanStack Query, y las páginas no llaman
 a Supabase directamente.
 
+`src/lib/navigation.ts` es la fuente única del menú: la barra lateral, los
+títulos del encabezado y el recorrido de bienvenida leen de ahí.
+
 ## 4. Conceptos centrales
 
 ### 4.1 El mes activo
@@ -74,202 +86,231 @@ a Supabase directamente.
 El mes activo es contexto global de trabajo (como el workspace activo en
 Notion o Airtable), no un parámetro de la URL. Vive en `activeMonthStore`
 (zustand + `persist` en localStorage) y se cambia desde el `MonthSwitcher`
-del header, disponible en toda la app. Distribución, Tareas, Proyectos,
-Personas y Reportes operan sobre él.
+del encabezado. Dashboard, Sábana, Tareas, Cronograma y Reportes operan
+sobre él.
+
+Para los procesos automáticos (recordatorio diario, tickets) el servidor
+tiene su propia regla de "mes vigente" (`current_work_month`), porque no
+puede preguntarle a un navegador cuál tiene seleccionado.
 
 ### 4.2 Cuentas y personas son cosas distintas
 
-`profiles` son las cuentas que inician sesión. `people` es el roster de un
-mes: filas que se duplican mes a mes. **`people.profile_id`** es el puente
+`profiles` son las cuentas que inician sesión. `people` es el equipo de un
+mes: filas que se repiten mes a mes. **`people.profile_id`** es el puente
 entre ambos, y es lo que hace posible la regla "cada quien ve lo suyo".
 
-Es opcional: hay personas del roster sin cuenta en la plataforma. Pero un
-Analista de Tecnología **sin** vínculo en el mes activo no verá ninguna
-tarea ni cronograma — la app lo dice explícitamente en vez de mostrar
-pantallas vacías. Se asigna en Personas → editar → **Cuenta vinculada**, y
-se conserva al duplicar el mes.
-
 Un índice único `(month_id, profile_id)` impide vincular la misma cuenta a
-dos personas del mismo mes: si ocurriera, "mis tareas" devolvería dos
-rosters y las horas se contarían dos veces.
+dos personas del mismo mes: si ocurriera, "mis tareas" devolvería dos filas
+y las horas se contarían dos veces.
 
-### 4.3 Personas y proyectos "scoped" por mes
+**No existe un módulo para administrar el equipo.** Mantener un roster a mano
+era llevar dos listas de las mismas personas. Hoy el equipo lo dictan las
+cuentas:
 
-`people` y `projects` **no** son catálogos globales: cada fila lleva
-`month_id` y pertenece a un único mes. Crear un mes nuevo desde otro
-(`create_month_from_previous`) **duplica** las filas con IDs nuevos y guarda
-el linaje en `cloned_from_id`.
+| Qué | Dónde se hace |
+|---|---|
+| Alta | Activar la cuenta en *Configuración › Usuarios*. El trigger `profile_syncs_person` le crea la fila en todos los meses **abiertos**, ya vinculada y con las horas por defecto del mes. |
+| Baja | Desactivar la cuenta: la persona queda `inactivo` en los meses abiertos, sin borrar su historial. |
+| Nombre y cargo | En la cuenta (`profiles.job_title`); baja a `people` de los meses abiertos. Los meses cerrados conservan el cargo que la persona tenía entonces. |
+| Horas disponibles | En la fila "Disponible" de la Sábana, editable en línea. Son del mes (vacaciones, medio tiempo). Cambiar las horas por defecto de un mes las propaga a quien no tenga un valor propio. |
+| Tarifas | *Configuración › Tarifas* (solo Administrador), por persona y mes. |
 
-Consecuencia deliberada: editar las personas de julio nunca toca las de
-marzo, y el histórico de cada mes queda congelado tal como se trabajó.
+Un mes nuevo arranca con el equipo puesto: `seed_month_people` copia las
+personas activas del mes más reciente **y** suma cualquier cuenta activa que
+no tenga fila. Es idempotente, y el botón "Traer el equipo" de la Sábana
+llama a la misma función para un mes que haya quedado vacío.
 
-### 4.4 Estados de un mes
+### 4.3 Qué es por mes y qué no
 
-`abierto` → `cerrado` → `archivado`.
+| Por mes (`month_id`) | Durable |
+|---|---|
+| `people` (equipo del mes), `allocations` (celdas de horas), `activities`, `tasks`, `task_assignees`, `person_rates`, `month_snapshots` | `projects`, `project_lines` (subproyectos), `project_phases`, `project_managers`, `project_members` |
 
-- **abierto**: gestores y administradores editan con normalidad.
-- **cerrado**: solo administradores pueden escribir (`can_write_month()`).
-- **archivado**: solo lectura para todos salvo administrador; la transición
-  a archivado y el borrado son exclusivos de administrador
-  (trigger `guard_month_status_transition`).
+Un proyecto es **una sola fila** que atraviesa los meses. Que un proyecto
+"esté en la sábana" de un mes no se guarda en ningún lado: es derivado — está
+si tiene celdas (`allocations`) en ese mes. Agregarlo al mes es crearle
+celdas; **quitarlo del mes** (menú de la fila en la Sábana) es borrarlas, lo
+que se lleva por cascada sus actividades y comentarios de ese mes, pero no
+toca el proyecto ni sus otros meses. Eliminar un proyecto sí lo saca de
+todos los meses.
 
-### 4.5 Horas: tres niveles
+**Subproyectos.** Todo proyecto tiene al menos un subproyecto
+(`project_lines`); el trigger `project_creates_default_line` crea el primero
+con el mismo nombre del proyecto, y otro trigger impide borrar el último.
+Cada fila de la Sábana es **proyecto + subproyecto**: un proyecto con tres
+subproyectos ocupa tres filas, con sus propias horas por persona, pero sigue
+siendo un solo proyecto (un gerente, un presupuesto, un tablero).
 
-| Nivel | Tabla | Entra en el cálculo del mes |
+**Proyectos archivados** no aparecen en la Sábana de ningún mes ni en los
+menús para agregarlos; sus horas, tareas e historial se conservan.
+
+### 4.4 Ciclo de vida de un mes
+
+Estado: `abierto` → `cerrado` → `archivado`.
+
+- **abierto**: Gestores y Administradores editan con normalidad.
+- **cerrado**: solo el Administrador escribe (`can_write_month()`). Las
+  tareas se siguen trabajando: cerrar congela las horas, no el trabajo.
+- **archivado**: solo lectura salvo Administrador.
+
+Además del estado, dos marcas independientes:
+
+- **Planeación lista** — cada Gestor marca su casilla
+  (`month_gestor_checks`, vía `set_gestor_check`) cuando terminó de repartir;
+  el Administrador ve en *Meses* quién confirmó y quién falta.
+- **Liberación** (`months.released_at`). Un mes nace *en preparación*: lo ven
+  Administrador y Gestores, pero **ningún Analista** — ni el mes en el
+  selector, ni sus tareas, ni sus horas (`is_month_released` en las
+  políticas). Cuando la sábana está lista, el Administrador la **libera al
+  equipo** desde el menú del mes, lo que además encola un correo de aviso a
+  Gestores y Analistas. Se puede volver a preparación.
+
+Todo el ciclo de vida (crear, duplicar, editar, cerrar, archivar, liberar,
+eliminar) es exclusivo del Administrador.
+
+### 4.5 Horas: planeadas y reales
+
+| Nivel | Tabla | Qué es |
 |---|---|---|
-| Celda de la grilla | `allocations.hours` | **Sí** — es la asignación oficial |
-| Desglose de una celda | `activities.hours` | **Sí** — un trigger las suma en la celda |
-| Seguimiento de un work item | `tasks.estimated_hours` / `completed_hours` | **No** |
+| Celda de la Sábana | `allocations.hours` | Horas **planeadas** oficiales de una persona en un proyecto/subproyecto ese mes |
+| Desglose de una celda | `activities.hours` | El encargo concreto; un trigger suma las actividades en la celda |
+| Entrega de una tarea | `task_time_reports` → `tasks.completed_hours` | Horas **reales** que reporta quien entrega |
+| Registro diario | `daily_time_logs` | Horas **reales** del día por proyecto, incluidas reuniones y trabajo sin tarea |
 
 Si una celda tiene actividades, su total deja de editarse a mano: pasa a ser
 la suma de sus actividades (`sync_allocation_hours_from_activities`). Si se
 queda sin actividades, vuelve a 0 y a ser editable.
 
-Las horas de una **tarea** son seguimiento cualitativo y están separadas a
-propósito: mover una tarjeta en el tablero nunca debe alterar la
-distribución de horas del mes.
+Lo real nunca reescribe lo planeado: mover una tarjeta o registrar el día no
+cambia la Sábana. Se cruzan al leer (vista `planeado_vs_ejecutado`, panel
+"Planeado vs. ejecutado" del Dashboard).
 
 ## 5. Módulos
 
 ### 5.1 Dashboard (`/dashboard`)
 
 KPIs del mes activo, medidor de utilización, lista de atención
-(sobreasignaciones y personas sin carga), proyectos con más horas y últimos
-cambios registrados en auditoría.
+(sobreasignaciones y personas sin carga), proyectos con más horas, panel
+"Planeado vs. ejecutado" y últimos cambios registrados en auditoría.
 
-### 5.2 Distribución de trabajo (`/distribucion`)
+### 5.2 Sábana (`/distribucion`)
 
-La grilla personas × proyectos, corazón de la app.
+La grilla proyectos × personas, corazón de la app. (La ruta conserva el
+nombre viejo para no romper enlaces guardados.)
 
 - Autoguardado optimista por celda: se pinta el valor de inmediato y se
   revierte solo si Supabase rechaza el cambio.
-- Las filas se derivan del cache de TanStack Query
-  (`buildGridRows(people, allocations)`), no de un estado local paralelo:
-  Total, Diferencia y color de estado se recalculan en el render siguiente.
+- Las filas se derivan del cache de TanStack Query, no de un estado local
+  paralelo: Total, Diferencia y color de estado se recalculan en el render
+  siguiente.
 - Semáforo verde / amarillo / rojo según horas asignadas vs. disponibles.
-- Copiar/pegar de bloques multi-celda desde Excel (TSV) con un handler
-  propio, no el `onCellPaste` de una sola celda de la librería.
-- Realtime: las ediciones de otros usuarios sobre el mismo mes aparecen sin
-  recargar.
-- Cada celda puede abrir su hilo de **comentarios** y su desglose de
-  **actividades** (descripción, fase de la metodología de innovación,
-  fecha y horas).
+- Copiar/pegar bloques multi-celda desde Excel (TSV) con un handler propio.
+- Realtime: las ediciones de otros usuarios aparecen sin recargar.
+- Cada celda abre su detalle: **actividades** (título, descripción, fase,
+  fecha y horas) y **comentarios**.
+- Menú de fila: limpiar horas (deja la fila en 0), quitar el proyecto del mes,
+  agregar subproyecto. Menú "Agregar proyecto" con el portafolio activo y un
+  grupo aparte para los emergentes.
+
+**Quién ocupa columna.** Solo el Analista: Gestor, Coordinador, Estratega y
+Administrador dirigen el trabajo, no lo ejecutan, así que su tiempo no se
+reparte ni suma capacidad en el Dashboard. El criterio vive en
+`usePlanningExclusions`, que usan la grilla y el Dashboard para no
+contradecirse. Una fila sin cuenta vinculada no se excluye.
 
 ### 5.3 Tareas (`/tareas`)
 
 Tablero y backlog de work items del mes activo, con el vocabulario de Azure
-DevOps Boards. Detalle completo en la [sección 6](#6-módulo-tareas).
+DevOps Boards. Detalle en la [sección 6](#6-módulo-tareas).
 
 ### 5.4 Cronograma (`/cronograma`)
 
-El trabajo de una persona sobre el eje del tiempo, en dos pestañas.
-Detalle completo en la [sección 7](#7-módulo-cronograma).
+El trabajo de una persona sobre el eje del tiempo. Detalle en la
+[sección 7](#7-módulo-cronograma).
 
-### 5.5 Gestión de meses (`/meses`) — solo Administrador
+### 5.5 Proyectos (`/proyectos`)
 
-Crear, duplicar, cerrar, archivar y eliminar meses. Duplicar copia el roster
-(con sus tarifas) y la distribución de horas del mes de origen; el catálogo de
-proyectos no se duplica porque los proyectos son durables, y las tareas
-tampoco: en el mes nuevo el trabajo vuelve a empezar.
-Cada mes admite **snapshots**: checkpoints restaurables de su roster y su
-reparto de horas.
-
-Es el único módulo del ciclo de vida del mes y es exclusivo del
-Administrador: los demás roles **eligen** el mes en el selector del
-encabezado y trabajan dentro de él, pero no lo crean ni lo cierran.
-
-**Liberación.** Un mes nace *en preparación* (`months.released_at` en null):
-lo ven el Administrador y los Gestores, que reparten las horas y cargan las
-actividades, pero **ningún analista** — ni el mes en su selector, ni sus
-tareas, ni sus horas (lo aplican las políticas de `months`, `tasks`,
-`activities` y `allocations` vía `is_month_released`). Cuando la sábana está
-lista, el Administrador la **libera al equipo** desde el menú del mes. Es
-manual a propósito: es la luz verde. Se puede volver a preparación si se
-liberó antes de tiempo. La fecha y el autor los sella el servidor
-(`month_seal_release`); los meses que ya existían quedaron liberados en la
-migración, para no esconderle a nadie su trabajo en curso.
-
-### 5.6 Proyectos (`/proyectos`)
-
-CRUD del portafolio del mes: nombre, color (identifica la columna en la
-grilla), gerente responsable, estado y categoría. La categoría
-`institucional` marca bloques que no son un proyecto del portafolio
-(capacitación, feedback…) para poder excluirlos en Reportes.
-
+Todos los proyectos, de todos los meses. Arriba los que uno gestiona; abajo
+los que solo consulta. El detalle de un proyecto reúne fases (con fechas y
+presupuesto), subproyectos, equipo, gerente, tareas, y — para Gestor y
+Administrador — presupuesto, gastos y costo (`v_project_cost`).
 
 **Tres categorías.** `proyecto` es el portafolio; `institucional` agrupa
-bloques que no son un proyecto (capacitación, feedback) y Reportes puede
-excluirlos; `emergente` es trabajo que apareció sin estar planeado. El
-emergente consume horas y se le asignan personas y tareas igual que a un
-proyecto —por eso es una categoría y no una tabla aparte—, pero se navega
-separado: en Proyectos vive en su propia tarjeta al final, con buscador y
-filtro de estado propios y ordenado del más viejo al más nuevo; y en la
-sábana no aparece mezclado en "Agregar proyecto", sino en su propio grupo del
-menú, con su acción "Crear un emergente".
+bloques que no son un proyecto (vacaciones, formación, reuniones) y Reportes
+puede excluirlos; `emergente` es trabajo que apareció sin estar planeado: se
+navega separado (tarjeta propia en Proyectos, grupo propio en la Sábana) y sus
+tareas no pasan por revisión.
 
-### 5.7 El equipo ya no se administra aparte
+### 5.6 Mesa de ayuda (`/tickets`) — Coordinador y Administrador
 
-**No existe un módulo `/personas`.** Se eliminó: el equipo casi no cambia y
-todo el mundo tiene cuenta, así que mantener un roster a mano era llevar dos
-listas de las mismas personas — y dar de alta a alguien exigía invitar la
-cuenta, agregarlo al roster y vincular ambas cosas, con el tercer paso
-olvidándose siempre (el síntoma eran los gestores que no aparecían al
-asignar).
+Un correo a la cuenta de soporte se convierte en ticket:
 
-La tabla `people` **sí sigue existiendo**, y es estructural: `allocations`,
-`task_assignees`, `project_managers`, `project_members` y `person_rates`
-apuntan a ella, y al ser por mes es lo que conserva el histórico ("en agosto
-éramos 12"). Lo que desapareció es tener que mantenerla:
+1. Alguien con correo `@ceinfes.com` escribe a soporte; la cuenta reenvía al
+   webhook `email-to-task`, que crea la tarjeta **sin dueño** y responde con
+   el número de ticket.
+2. Coordinadores y Administradores reciben el aviso y lo **asignan** a
+   cualquier persona activa del equipo de ese mes.
+3. Al pasarlo a *Completada*, el solicitante recibe el correo de cierre; si
+   responde, el ticket se reabre con su comentario.
 
-| Qué | Dónde se hace ahora |
-|---|---|
-| Alta | Activar la cuenta en *Configuración › Usuarios*. Un trigger (`profile_syncs_person`) le crea la fila en todos los meses **abiertos**, ya vinculada y con las horas por defecto del mes. |
-| Baja | Desactivar la cuenta: la persona queda `inactivo` en los meses abiertos, sin borrar su historial. |
-| Nombre y cargo | En la cuenta. `profiles.job_title` es la fuente; baja a `people.job_title` de los meses abiertos, que es lo que leen las vistas de reporte. Los meses cerrados conservan el cargo que la persona tenía entonces. |
-| Horas disponibles | En la **fila "Disponible" de la grilla de Distribución**, editable en línea. Son del mes (vacaciones, medio tiempo) y ahí es donde se miran: son el denominador del semáforo. |
-| Tarifas | *Configuración › Tarifas* (solo Administrador), como antes por persona-mes. |
+Un ticket es una `task` con número (`ticket_number`), en un proyecto
+contenedor fijo ("Soporte Tecnología", apuntado en
+`settings.support_project_id`) y en el mes que devuelve
+`resolve_ticket_target`. La bandeja no filtra por mes.
 
-Un mes nuevo arranca con el equipo puesto: `seed_month_people` copia las
-personas activas del mes más reciente **y** suma cualquier cuenta activa que
-no tenga fila. Es idempotente — con gente en el mes no hace nada — y el botón
-"Traer el equipo" de Distribución llama a la misma función para un mes que
-haya quedado vacío.
+### 5.7 Gobernanza (`/gobernanza`) — Estratega y Administrador
 
-Pertenecer a un proyecto tampoco se declara aparte: repartirle horas a alguien
-en Distribución lo suma al equipo del proyecto
-(`allocation_implies_membership`).
+Vista ejecutiva del portafolio, con tablas propias (`estratega_*`) que se
+cruzan con el resto por `profile_id`:
 
-**Quién ocupa columna en la grilla.** Solo el Analista: Gestor y Administrador
-dirigen el trabajo, no lo ejecutan, así que su tiempo no se reparte en la
-sábana ni suma capacidad en el Dashboard — si sumara, el equipo aparecería con
-cientos de horas libres que nadie va a trabajar. El Analista de Tecnología
-también queda fuera (gestiona su propio trabajo). El criterio vive en
-`usePlanningExclusions`, que usan la grilla y el Dashboard, para que no puedan
-contradecirse. Una fila sin cuenta vinculada no se excluye: es roster viejo
-cargado a mano y esconderla ocultaría sus horas sin explicación.
+- **Gestores**: ejecución presupuestal por gestor mes a mes (presupuestado vs.
+  ejecutado) y entregables pendientes. Semáforo: verde ≥90 %, amarillo
+  70–89 %, rojo <70 %, azul si se pasó del presupuesto.
+- **Pipeline**: cada iniciativa comercial por las fases del Doble Diamante;
+  el avance lo mueve solo el checklist de entregables.
+- **Cronograma**: las iniciativas contra su fecha comprometida de salida.
 
 ### 5.8 Reportes (`/reportes`)
 
 Resumen ejecutivo con gráficos (horas por proyecto, por gerente, ranking de
-carga) y exportación a Excel y PDF. Se apoya en tres vistas de Postgres:
-`v_person_month_totals`, `v_project_month_totals` y
-`v_manager_month_totals`.
+carga) y exportación a Excel y PDF. Se apoya en las vistas
+`v_person_month_totals`, `v_project_month_totals` y `v_manager_month_totals`.
 
-### 5.9 Historial (`/historial`, solo administrador)
+### 5.9 Registro diario (`/registro/:token`)
+
+Formulario de 30 segundos para registrar las horas reales del día, abierto
+desde el enlace del recordatorio por correo. **No pide iniciar sesión**: el
+token del enlace hace de credencial, con alcance de una persona y un día
+(Edge Function `time-log`). Llega con las reuniones de Outlook del día ya
+sugeridas (`graph-calendar-sync`; de las reuniones privadas solo se guarda la
+duración). La hora, los días, la zona horaria y los roles excluidos del
+recordatorio se configuran en *Configuración › Registro de tiempos*.
+
+### 5.10 Meses (`/meses`) — solo Administrador
+
+Crear, duplicar, cerrar, archivar, liberar y eliminar meses (ver
+[4.4](#44-ciclo-de-vida-de-un-mes)). **Duplicar** copia el equipo (con sus
+tarifas) y el reparto de horas del mes de origen; no copia tareas, que se
+quedan en su mes. **Nuevo mes** (sin origen) arranca con el equipo armado y
+sin horas. Cada mes admite **snapshots**: checkpoints restaurables de su
+equipo, tarifas y reparto de horas.
+
+### 5.11 Historial (`/historial`) — solo Administrador
 
 Auditoría completa: una fila por campo modificado, con quién, cuándo y los
 valores anterior y nuevo.
 
-### 5.10 Configuración (`/configuracion`, solo administrador)
+### 5.12 Configuración (`/configuracion`) — solo Administrador
 
-Datos de la empresa, horas por defecto, gestión de usuarios e invitaciones.
+Datos de la empresa, horas por defecto, usuarios (rol, cargo, activo),
+invitaciones, tarifas, bandeja de salida de correos y registro de tiempos.
 
 ---
 
 ## 6. Módulo Tareas
 
 Seguimiento de trabajo del mes con la estructura de Azure DevOps Boards.
-Vive en `src/features/tasks/` y se apoya en la tabla `tasks`.
+Vive en `src/features/tasks/` y se apoya en `tasks` y `task_assignees`.
 
 ### 6.1 Modelo del work item
 
@@ -278,393 +319,303 @@ Vive en `src/features/tasks/` y se apoya en la tabla `tasks`.
 | `work_item_type` | `epica`, `historia`, `tarea`, `bug` |
 | `status` | `pendiente`, `en_progreso`, `en_revision`, `bloqueada`, `completada` |
 | `priority` | `1` crítica … `4` baja (misma escala de Azure DevOps) |
-| `project_id` | Proyecto del mes al que pertenece (obligatorio) |
-| `assigned_person_id` | Persona responsable (opcional) |
+| `project_id` / `phase_id` | Proyecto (obligatorio) y fase opcional |
+| `task_assignees` | Responsables (una tarea admite varios) |
 | `parent_task_id` | Jerarquía épica → historia → tarea (opcional) |
 | `tags` | Etiquetas libres, `text[]` |
-| `estimated_hours` / `completed_hours` | Estimación y avance del work item |
-| `start_date` / `due_date` | Rango de fechas — es lo que dibuja la barra del Gantt |
-| `board_order` | Posición dentro de su columna del tablero |
+| `estimated_hours` / `completed_hours` | Planeado y real acumulado |
+| `start_date` / `due_date` | Rango de fechas — es lo que dibuja el Gantt |
+| `board_order` | Posición dentro de su columna |
 | `started_at` / `completed_at` | Marcas de flujo, las sella el servidor |
+| `current_reviewer_person_id`, `submitted_*`, `reviewed_*`, `returned_count` | Circuito de revisión |
+| `ticket_number`, `requester_email` | Solo en tickets de la mesa de ayuda |
 
 ### 6.2 Las dos vistas
 
 **Tablero** — cinco columnas en el orden del flujo: Por hacer → En progreso →
 En revisión → Bloqueada → Completada. Las tarjetas se arrastran entre
-columnas y dentro de una misma columna; una línea marca dónde se insertará.
+columnas y dentro de una misma columna.
 
 **La columna depende de quién mira.** Una tarea entregada (`en_revision`) se
-pinta en la columna **Por hacer del gerente del proyecto**, con el distintivo
-"Por revisar": para quien revisa, revisar es su pendiente. Quien la entregó la
-sigue viendo en "En revisión" — que es lo que le pasa a él, está esperando. El
-estado en la base es uno solo; lo único que cambia por usuario es en qué
-columna se dibuja (`awaitingMyReview` en `TareasPage`). Al arrastrarla, el
-tablero traduce: sacarla a "Completada" es aprobar, a cualquier otra columna es
-devolverla (y suma `returned_count`); dejarla en "Por hacer" o "En revisión" no
-la mueve.
+pinta en la columna **Por hacer de quien la revisa**, con el distintivo
+"Por revisar". Quien la entregó la sigue viendo en "En revisión". Al
+arrastrarla, quien revisa traduce: a "Completada" es aprobar; a otra columna
+es devolverla (suma `returned_count`).
 
-**Backlog** — la misma información como lista ordenada por prioridad, para
-planificar sin arrastrar. El estado se cambia desde el select de cada fila,
-lo que equivale a mover la tarjeta de columna (y la manda al final de la
-columna destino, que es donde se espera encontrarla).
+**Backlog** — la misma información como lista ordenada por prioridad. El
+estado se cambia desde el select de cada fila.
 
-Ambas comparten la barra de filtros: búsqueda por texto (título, descripción
-o etiqueta), proyecto, persona y tipo de work item.
+Ambas comparten filtros: texto, proyecto, persona y tipo.
 
 ### 6.2.1 De actividad de la sábana a tarea
 
-Las actividades que Gestor/Administrador desglosan en una celda de
-Distribución **son** el encargo de trabajo: al crearlas, un trigger
-(`activity_syncs_task`) genera la tarea equivalente, asignada a la persona de
-esa celda, con la descripción como título, las horas como `estimated_hours` y
-la fecha de la actividad como `start_date`/`due_date` — así aparece en su
-tablero y en su cronograma sin que nadie la vuelva a escribir. Una actividad
-sin fecha genera la tarea igual; el Gantt la lista en su bloque "sin fechas".
+Las actividades que Gestor/Administrador desglosan en una celda de la Sábana
+**son** el encargo de trabajo: al crearlas, el trigger `activity_syncs_task`
+genera la tarea equivalente, asignada a la persona de esa celda, con la
+descripción como título, las horas como `estimated_hours` y la fecha como
+`start_date`/`due_date`.
 
 La actividad manda y la tarea es su cara operativa: editar la actividad
-sincroniza título, horas y fecha; borrarla borra la tarea **solo si nadie la
-trabajó** (sigue en `pendiente` y sin comentarios) — si ya se movió, la tarea
-sobrevive con `activities.task_id` en null, para no borrarle el trabajo a
-nadie. El estado NO se sincroniza al revés: mover la tarjeta no cambia las
-horas repartidas. Las horas del mes son la planeación; el tablero es la
-ejecución.
+sincroniza título, horas, fecha y fase; borrarla borra la tarea **solo si
+nadie la trabajó** (sigue en `pendiente` y sin comentarios). El estado NO se
+sincroniza al revés: mover la tarjeta no cambia las horas repartidas.
 
-### 6.2.2 Entregar exige horas reales
+### 6.2.2 Entregar exige horas reales y revisor
 
-La sábana reparte horas **planeadas**; sin el dato real no hay contra qué
-compararlas. Se piden en la entrega, que es cuando la persona acaba el trabajo
-y lo tiene fresco: mover una tarjeta a *En revisión* abre el diálogo de
-entrega, y el cambio de estado lo hace el RPC `submit_task_for_review` junto
-con el reporte — un solo acto, para que ninguna entrega quede sin su número.
-El trigger del circuito rechaza un `en_revision` que llegue por otra vía
-cuando el reporte es obligatorio.
+Mover una tarjeta a *En revisión* abre el diálogo de entrega; el cambio de
+estado lo hace el RPC `submit_task_for_review` junto con el reporte de horas
+reales y el revisor elegido — un solo acto. El trigger del circuito rechaza un
+`en_revision` que llegue por otra vía cuando el reporte es obligatorio. Cada
+entrega deja su fila en `task_time_reports` (`round` 1 = entrega inicial, 2+ =
+cada reproceso), y `tasks.completed_hours` guarda el acumulado.
 
-Cada entrega deja su fila en `task_time_reports` (`round` 1 = entrega inicial,
-2+ = cada reproceso tras una devolución), así que un trabajo devuelto reporta
-**las horas de esa vuelta** y se ve cuánto costó de más el reproceso, en vez de
-pisar un único número. `tasks.completed_hours` guarda el acumulado y es lo que
-el tablero y el backlog muestran junto a las planeadas.
-
-**Quién reporta:** el Analista (a secas) sobre tareas que **no creó él**
-(`task_requires_time_report`). Lo que uno se pone a sí mismo no es un encargo
-que haya que medir contra un plan; el Analista de Tecnología queda fuera, igual
-que del circuito de revisión, y Gestor/Administrador cierran directo.
+- **Quién reporta horas** (`task_requires_time_report`): el Analista sobre
+  tareas que **no creó él**.
+- **Quién pasa por revisión** (`task_requires_review`): el Analista, salvo que
+  la tarea o el proyecto sean suyos, o el proyecto sea `emergente`.
+- El revisor puede ser cualquier persona del equipo; si no es del proyecto,
+  el diálogo ofrece inscribirlo. Gestor y Administrador cierran directo.
 
 ### 6.2.3 Devolver exige motivo
 
-Sacar una entrega de revisión sin cerrarla es **devolverla**, y eso pasa por el
-RPC `return_task_for_rework`: el motivo entra como comentario de la tarea y el
-estado cambia en el mismo acto (el trigger rechaza la devolución que llegue por
-otra vía). Sin explicación, el analista adivina — y encima el reproceso se le
-va a medir en horas.
-
-Excepción: que **quien entregó** retire su propia entrega no es una devolución
-y no pide motivo; no hay a quién explicarle nada.
+Sacar una entrega de revisión sin cerrarla es **devolverla**, y pasa por el
+RPC `return_task_for_rework`: el motivo entra como comentario y el estado
+cambia en el mismo acto. Excepción: que **quien entregó** retire su propia
+entrega no pide motivo.
 
 ### 6.2.4 Quién ve qué tarea
 
-`tasks_select_scoped` recorta por rol, no por mes:
+`tasks_select_scoped` recorta por rol:
 
 | Rol | Ve |
 |---|---|
 | Administrador | todo |
-| Gestor | las tareas de los proyectos que **gerencia**, más las que creó y las que tiene asignadas |
-| Analista | solo lo asignado a él y lo que él creó, y solo si el mes está liberado |
+| Coordinador | lo mismo que un Gestor, más todos los tickets |
+| Gestor | las tareas de los proyectos que **gerencia**, más las que creó, las que tiene asignadas y las que le toca o le tocó revisar |
+| Analista | solo lo asignado a él, lo que creó y lo que le toca revisar, y solo si el mes está liberado |
 
-Ser **miembro** de un proyecto ya no abre el trabajo ajeno: la pertenencia
+Ser **miembro** de un proyecto no abre el trabajo ajeno: la pertenencia
 sirve para asignar, no para mirar.
 
-Y para **borrar** manda la autoría, con el alcance del rol encima
-(`tasks_delete_write`): el Analista borra lo que él creó, el Gestor lo suyo y
-lo de los proyectos que gerencia, el Administrador cualquiera. Tener la tarea
-asignada no habilita el borrado — se entrega o se comenta, no se hace
-desaparecer. La opción "Eliminar" solo aparece donde va a funcionar
-(`canDeleteTask`).
+Para **borrar** manda la autoría (`tasks_delete_write`): el Analista borra lo
+que creó, el Gestor lo suyo y lo de los proyectos que gerencia, el
+Administrador cualquiera. Tener la tarea asignada no habilita el borrado.
 
-Dentro de eso, el tablero del Gestor abre en **"Mis tareas"** (lo que creó, lo
-que tiene asignado y lo que le entregaron para revisar). "Todo lo de mis
-proyectos" está a un clic, pero no es el punto de partida: el tablero es para
-trabajar, no para supervisar. El Analista no ve ese filtro — la base ya solo le
-manda lo suyo.
+El tablero del Gestor abre en **"Mis tareas"**; "Todo lo de mis proyectos"
+está a un clic.
 
 ### 6.3 Decisiones de implementación
 
-- **Arrastre nativo HTML5** (`dragstart`/`dragover`/`drop`) en vez de una
-  librería de drag & drop: el tablero solo mueve tarjetas entre cinco
-  columnas y así el módulo no agrega peso al bundle.
-- **`board_order` es `numeric`, no un entero de posición.** Soltar una
-  tarjeta entre otras dos calcula el punto medio de sus `board_order`, así
-  que reordenar es **un solo UPDATE** en vez de reescribir la columna
-  entera. Las tarjetas nuevas entran al final con un hueco de 1000.
-- **Movimiento optimista**: la tarjeta se pinta en su nueva columna al
-  instante y vuelve sola a su sitio si RLS rechaza el cambio (por ejemplo,
-  el mes se cerró mientras el tablero estaba abierto). Mismo patrón que el
-  autoguardado de la grilla.
+- **Arrastre nativo HTML5** en vez de una librería de drag & drop.
+- **`board_order` es `numeric`**: soltar entre dos tarjetas calcula el punto
+  medio, así que reordenar es un solo UPDATE. Las nuevas entran al final con
+  un hueco de 1000.
+- **Movimiento optimista**: la tarjeta vuelve sola a su sitio si RLS rechaza
+  el cambio.
 - **`started_at` / `completed_at` los fija el servidor**
-  (trigger `tasks_track_status_timestamps`), no el cliente: entrar por
-  primera vez a un estado de trabajo sella `started_at`, llegar a
-  `completada` sella `completed_at`, y reabrir una tarjeta lo limpia. Así el
-  dato es consistente se cambie el estado desde el tablero, el backlog o el
-  detalle.
-- **Realtime** sobre `tasks`: el tablero es colaborativo, varias personas
-  mueven tarjetas del mismo mes a la vez.
-- **Crear un proyecto sin salir del diálogo.** El desplegable de proyecto
-  termina siempre con "+ Crear proyecto nuevo": si el trabajo pertenece a un
-  proyecto que aún no existe en el mes, no tiene sentido bloquear la tarea
-  hasta que un gestor lo cree. Va **al final**, después de los proyectos
-  reales, para que la acción no compita con la selección normal. Se crea solo
-  con nombre y el azul de marca; color, gerente y estado se ajustan luego
-  desde Proyectos. Los analistas pueden crear proyectos pero no editarlos ni
-  eliminarlos.
-- **Borrar un padre no borra los hijos** (`on delete set null`): quedan sin
-  padre en el backlog en vez de desaparecer sin aviso.
+  (`tasks_track_status_timestamps`).
+- **Realtime** sobre `tasks`.
+- **Crear un proyecto sin salir del diálogo**: el desplegable de proyecto
+  termina con "+ Crear proyecto nuevo". Los analistas pueden crear proyectos
+  pero no editarlos ni eliminarlos.
+- **Borrar un padre no borra los hijos** (`on delete set null`).
 
 ### 6.4 Límites conocidos
 
-- El arrastre usa la API nativa de HTML5, que **no funciona con teclado**.
-  Como alternativa accesible, la tarjeta se abre con Enter o Espacio y el
-  estado se cambia desde el detalle o desde el select del backlog.
+- El arrastre HTML5 **no funciona con teclado**; la tarjeta se abre con Enter
+  o Espacio y el estado se cambia desde el detalle o el backlog.
 - La UI impide que una tarjeta sea su propio padre, pero no detecta ciclos
-  más largos (A → B → A). La jerarquía solo agrupa visualmente; nada se
-  calcula en cascada sobre ella, así que un ciclo no rompe cálculos.
-- `create_month_from_previous` **no** copia las tareas: desde que el proyecto
-  es durable, duplicar un mes es copiar el roster y el reparto de horas. Las
-  tareas se quedan en el mes en el que se crearon.
-- Las tareas tampoco forman parte de `month_snapshots`, y restaurar no las
-  toca. Cuidado con la versión vieja de esta afirmación: entre julio y el 12
-  de agosto de 2026 era falsa. `restore_month_snapshot` borraba y reinsertaba
-  `projects`, y como `tasks.project_id` es ON DELETE CASCADE, restaurar habría
-  vaciado el tablero del mes entero. Nadie llegó a restaurar en esa ventana.
-  Hoy el snapshot no incluye `projects` y no hay camino de restaurar a `tasks`.
-- **Borrar un mes sí borra las tareas**, y eso sigue vigente:
-  `tasks.month_id` es ON DELETE CASCADE. Es lo que se llevó 68 tarjetas el 11
-  y el 12 de agosto de 2026 (entonces bajaba además por
-  `projects.month_id`, que ya no existe). El borrado de un mes es la operación
-  más destructiva de la plataforma y no tiene vuelta atrás salvo por
-  `audit_logs`.
+  más largos. La jerarquía solo agrupa visualmente.
+- Duplicar un mes **no** copia tareas, y los snapshots no las incluyen.
+- **Borrar un mes borra sus tareas** (`tasks.month_id` ON DELETE CASCADE). Es
+  la operación más destructiva de la plataforma; el trigger
+  `month_delete_guard` la frena si el mes tiene tarjetas y dice cuántas.
 
 ---
 
 ## 7. Módulo Cronograma
 
 El trabajo de **una persona** sobre el eje del tiempo. Vive en
-`src/features/schedule/` y no tiene tablas propias: combina lo que ya
-existe (`tasks` para la planeación, `activities` para el tiempo real).
+`src/features/schedule/` y no tiene tablas propias.
 
 ### 7.1 Las dos pestañas
 
 **Gantt de tareas** — una barra por work item entre `start_date` y
-`due_date`, coloreada con el color de su proyecto, sobre un eje de días.
-Marca el día de hoy y atenúa lo completado. Las tareas **sin fechas** no se
-esconden: se listan aparte, para que se note que les falta planificación en
-vez de desaparecer sin explicación.
+`due_date`, con el color de su proyecto. Marca hoy, atenúa lo completado y
+avisa los cruces de fechas de entrega. Las tareas **sin fechas** se listan
+aparte.
 
-**Calendario de horas** — rejilla proyecto × día con las horas realmente
-registradas, más totales por día, por proyecto y del período. Al hacer clic
-en una celda se abre el registro de ese día: qué se trabajó, cuántas horas y
-en qué fase.
-
-Las filas del calendario son **proyectos y no tareas** porque el registro de
-tiempo del sistema son las `activities`, que cuelgan de una celda persona ×
-proyecto y no de un work item. El Gantt cubre la otra mitad de la pregunta:
-qué tarea ocupa qué días.
+**Calendario de horas** — rejilla proyecto × día con las horas de las
+actividades, más totales por día, por proyecto y del período. Al hacer clic
+en una celda se abre el registro de ese día.
 
 ### 7.2 De quién es el cronograma
 
-Siempre es "el de alguien", y por defecto el propio (resuelto con
-`people.profile_id`, ver [4.2](#42-cuentas-y-personas-son-cosas-distintas)):
-
-- **Administrador, Gestor, Analista** eligen a cualquier persona del roster
-  desde un selector.
-- **Analista de Tecnología** no ve el selector: RLS solo le devuelve lo
-  suyo, así que elegir a otra persona mostraría listas vacías.
+Por defecto, el propio (resuelto con `people.profile_id`); cualquiera puede
+elegir a otra persona del equipo en el selector, y RLS decide qué ve de ella.
+Registrar tiempo desde el calendario es de Gestor y Administrador
+(`canLogOwnTime`); el Analista registra sus horas reales por el registro
+diario y la entrega de cada tarea.
 
 ### 7.3 El eje temporal se deriva de los datos
 
-`months` guarda un **nombre de texto**, no un rango de fechas — el esquema
-nunca tuvo día de inicio y fin. Así que el eje del cronograma se calcula a
-partir de las fechas que sí existen (tareas y actividades) y, cuando no hay
-ninguna, cae al mes natural en curso. Un rango de menos de una semana se
-ensancha al mes que lo contiene, para que una tarea suelta no se vea como
-una columna aislada sin contexto.
+`months` guarda un **nombre de texto**, no un rango de fechas. El eje se
+calcula con las fechas de tareas y actividades y, si no hay ninguna, cae al
+mes natural en curso.
 
-### 7.4 Registrar tiempo cambia la distribución del mes
+### 7.4 Registrar tiempo en el calendario cambia la Sábana
 
-Es una consecuencia deliberada y conviene tenerla presente: el calendario
-escribe en `activities`, y el trigger
+El calendario escribe en `activities`, y el trigger
 `sync_allocation_hours_from_activities` mantiene
-`allocations.hours = suma de sus actividades`. Es decir, **las horas que un
-analista registra aquí quedan reflejadas en la distribución oficial del
-mes**.
+`allocations.hours = suma de sus actividades`. Queda en auditoría.
 
-Es el punto del módulo — que cada quien gestione su tiempo — y está acotado:
-solo sobre sus propias celdas, solo con el mes abierto, y todo queda en
-auditoría como cualquier otro cambio.
-
-### 7.5 Límites conocidos
-
-- Las barras del Gantt no se arrastran: las fechas se cambian abriendo el
-  work item. Mover barras exigiría el mismo tipo de arrastre del tablero
-  sobre un eje continuo, y no estaba en el alcance.
-- Una tarea con solo una de las dos fechas se dibuja como una barra de un
-  día en esa fecha.
-- El calendario muestra todos los proyectos no archivados del mes como
-  filas, tenga o no horas la persona: es lo que permite registrar tiempo en
-  un proyecto donde aún no tenía nada.
+---
 
 ## 8. Roles y seguridad
 
-### 8.1 Los cuatro roles
+### 8.1 Los cinco roles
 
-- **Administrador** — todo, incluida gestión de usuarios, auditoría,
-  escritura sobre meses cerrados o archivados y **la administración de los
-  meses**: crear, duplicar, editar, abrir/cerrar, archivar y eliminar. El
-  módulo *Meses* solo lo ve él.
-- **Gestor** — edita horas, tareas, proyectos y personas **mientras el mes
-  esté abierto**; no administra usuarios **ni los meses** (trabaja dentro
-  del mes que elige en el selector del encabezado).
-- **Analista** — consulta, filtra, busca y comenta; no edita horas. **Sí**
-  gestiona sus propias tareas (ver abajo).
-- **Analista de Tecnología** — ver abajo.
-
-Los tres primeros se distinguen por **cuánto** pueden hacer sobre todo el
-mes. El cuarto se distingue por **sobre qué**: solo su propio trabajo.
-
-#### Dos ejes independientes
-
-Los dos roles de analista son **equivalentes en Tareas** y se diferencian en
-todo lo demás. Conviene no confundir los dos ejes que los separan:
-
-| Eje | Función | A quién alcanza |
+| Rol | Qué hace | Módulos |
 |---|---|---|
-| Qué **ve** | `is_analista_tecnologia()` | Solo el Analista de Tecnología tiene la vista recortada a lo suyo. El Analista ve el trabajo de todo el equipo. |
-| Qué **escribe** | `is_analista_role()` → `can_write_own_work()` | Ambos: crean y gestionan tareas, pero solo las asignadas a sí mismos. |
+| **Administrador** | Todo: usuarios, auditoría, ciclo de vida de los meses, tarifas, escritura sobre meses cerrados | Todos |
+| **Gestor** | Reparte horas y actividades, gestiona proyectos y tareas **mientras el mes esté abierto**; marca su planeación lista | Dashboard, Tareas, Cronograma, Proyectos, Sábana, Reportes |
+| **Coordinador** | Supervisa el trabajo del equipo como un Gestor y reparte los tickets; **no** toca horas, meses ni tarifas | Los del Gestor (lectura en planeación) + Mesa de ayuda |
+| **Estratega** | Gobierna el portafolio | Solo Gobernanza |
+| **Analista** | Ejecuta: ve la planeación del equipo, gestiona solo sus propias tareas, entrega con horas reales; no ve costos | Dashboard, Tareas, Cronograma, Proyectos, Sábana (lectura), Reportes |
 
-En el frontend son `isAnalistaTecnologia()` y `writesOwnWorkOnly()`.
+> El rol **Analista de Tecnología** existió hasta noviembre de 2026 y se
+> retiró (`*_quitar_analista_tecnologia.sql`). El valor sigue en el enum
+> `app_role` porque Postgres no permite quitarlo, pero un CHECK impide
+> asignarlo y `is_analista_tecnologia()` devuelve siempre false.
 
-#### Analista de Tecnología
-
-| | |
-|---|---|
-| **Módulos** | Tareas y Cronograma, nada más. El resto ni aparece en el menú ni es alcanzable por URL (`RoleRoute`). |
-| **Ve** | Solo work items asignados a él, sus celdas de horas, sus actividades y su propia fila del roster. Una tarea sin asignar tampoco le aparece. |
-| **Escribe** | Sus tareas (crear, editar, mover, borrar), proyectos nuevos y su registro de tiempo, **mientras el mes esté abierto**. |
-| **No puede** | Asignar una tarea a otra persona, ni "regalar" una suya: el `with check` de la política lo exige asignado a sí mismo. Tampoco editar ni eliminar proyectos, solo crearlos. |
-| **Requisito** | Su cuenta debe estar vinculada a una persona del roster del mes (ver [4.2](#42-cuentas-y-personas-son-cosas-distintas)). Sin vínculo no ve nada, y la app se lo explica. |
-
-El aislamiento es de **base de datos, no de interfaz**: aunque consulte la
-API directamente con su token, Postgres no le devuelve trabajo ajeno.
+Las listas de roles por módulo viven en `src/lib/roles.ts`
+(`TEAM_WIDE_ROLES`, `TICKET_ROLES`, `GOBERNANZA_ROLES`) y se declaran en
+positivo: agregar un rol obliga a decidir qué ve.
 
 ### 8.2 Dónde vive la seguridad
 
 **En las políticas RLS de `supabase/migrations/`, no en el frontend.**
-`RoleRoute` y los chequeos de `lib/roles.ts` solo ocultan acciones que el
-backend rechazaría de todos modos.
+`RoleRoute` y los predicados de `lib/roles.ts` (cada uno documenta su espejo
+SQL) solo ocultan acciones que el backend rechazaría de todos modos.
 
 Funciones `security definer` que usan las políticas:
 
 | Función | Qué verifica |
 |---|---|
-| `is_admin()` | rol `administrador` del usuario actual |
+| `is_admin()` | rol `administrador` |
 | `is_gestor_or_admin()` | rol `administrador` o `gestor` |
+| `is_coordinador()` / `can_assign_tickets()` | Coordinador / Coordinador o Administrador |
+| `sees_gobernanza()` | Estratega o Administrador |
+| `is_analista_role()` | rol `analista` — quien solo escribe lo suyo |
 | `is_month_locked(month_id)` | el mes no está `abierto` |
+| `is_month_released(month_id)` | el mes ya se liberó al equipo |
 | `can_write_month(month_id)` | admin siempre; gestor solo si el mes sigue abierto |
-| `is_analista_tecnologia()` | rol `analista_tecnologia` (eje de **lectura**) |
-| `is_analista_role()` | rol `analista` o `analista_tecnologia` (eje de **escritura**) |
-| `is_own_person(person_id)` | esa fila del roster tiene `profile_id = auth.uid()`; false si es null |
-| `is_own_allocation(allocation_id)` | esa celda es de la persona vinculada al usuario actual |
-| `can_write_own_work(month_id, person_id)` | analista (cualquiera de los dos) + mes abierto + es suyo |
+| `can_write_own_work(month_id, person_id)` | analista + mes abierto + la fila es suya |
+| `is_own_person(person_id)` | esa fila del equipo tiene `profile_id = auth.uid()` |
+| `is_project_manager(project_id)` | el usuario gerencia ese proyecto |
+| `is_task_assignee(task_id)` | el usuario es responsable de esa tarea |
 
-Resumen de permisos por tabla (el detalle completo está en
-[`ARQUITECTURA.md`](ARQUITECTURA.md#roles-y-rls)):
-
-| Tabla | Lectura | Escritura |
-|---|---|---|
-| `project_managers` | autenticado | `can_write_month()` |
-| `projects` | autenticado | crear: `can_write_month()` o cualquier analista con el mes abierto; editar/eliminar: solo `can_write_month()` |
-| `tasks` | autenticado, salvo analista de tecnología → solo las asignadas a él | `can_write_month()` o `can_write_own_work()` |
-| `allocations`, `activities` | autenticado, salvo analista de tecnología → solo las suyas | `can_write_month()`; `activities` además el analista sobre sus celdas con el mes abierto |
-| `people` | autenticado, salvo analista de tecnología → solo su propia fila | `can_write_month()` |
-| `allocations` (excepción) | — | insertar con `hours = 0` lo puede hacer cualquiera, para anclar un comentario o registrar tiempo en una celda vacía |
-| `comments` | autenticado, salvo analista de tecnología → solo las de sus celdas | insertar: cualquiera (autor = self); editar/borrar: autor o admin |
-| `profiles` | autenticado | propio perfil; `role`/`is_active` solo admin |
-| `settings` / `invitations` | `settings`: cualquiera / `invitations`: admin | solo admin |
-| `audit_logs`, `month_snapshots` | admin (snapshots: gestor+admin) | ninguna — solo escriben triggers/RPC |
+El detalle por tabla está en [`ARQUITECTURA.md`](ARQUITECTURA.md#roles-y-rls).
 
 ### 8.3 Alta de usuarios
 
 El trigger `handle_new_user` crea todo perfil nuevo como `analista`, sin
-mirar el rol que venga en el payload de registro: así nadie puede
-auto-asignarse `administrador`. El primer administrador se promueve a mano
-por SQL (ver [`INSTALACION.md`](INSTALACION.md), paso 4) y a partir de ahí
-las cuentas se crean desde Configuración → Invitaciones, que usa el Edge
-Function `invite-user`.
+mirar el rol del payload de registro: nadie puede auto-asignarse
+`administrador`. El primer administrador se promueve a mano por SQL (ver
+[`INSTALACION.md`](INSTALACION.md)); después, las cuentas se crean desde
+*Configuración › Invitaciones*, que usa la Edge Function `invite-user`. El
+trigger `guard_profile_privileged_columns` impide que alguien que no sea
+administrador cambie `role` o `is_active`.
 
 ## 9. Auditoría
 
-`audit_row_change()` es un trigger genérico (`security definer`) sobre
-`months`, `people`, `projects`, `project_managers`, `tasks`, `allocations` y
-`activities`:
+`audit_row_change()` es un trigger genérico (`security definer`) sobre las
+tablas de negocio (`months`, `people`, `projects`, `project_managers`,
+`tasks`, `task_assignees`, `allocations`, `activities`…):
 
-- En `UPDATE`, compara el `jsonb` viejo contra el nuevo y escribe **una fila
-  por campo que cambió**.
+- En `UPDATE`, escribe **una fila por campo que cambió**.
 - En `INSERT` / `DELETE`, escribe una fila con el estado completo.
 
 `audit_logs.record_id` **no** es una foreign key a propósito: el historial
 debe sobrevivir al borrado de la fila original.
 
-## 10. RPCs
+## 10. RPCs principales
 
 - **`create_month_from_previous(source_month_id, new_name)`** — duplica un
-  mes completo. Es una sola función `security definer` en vez de varios
-  inserts desde el cliente porque hay que remapear IDs entre cuatro tablas
-  de forma atómica (tablas temporales `_people_map` / `_project_map`); si el
-  cliente lo hiciera en varios round-trips y se cortara la conexión,
-  quedaría un mes a medio copiar. Copia personas (incluido su
-  `profile_id`, para que nadie pierda acceso a su trabajo al abrirse el mes
-  nuevo), proyectos, gerentes, tareas —con sus fechas y campos de tablero— y
-  asignaciones. **No** copia comentarios ni auditoría.
+  mes: equipo (con `profile_id` y tarifas) y reparto de horas por proyecto y
+  subproyecto, de forma atómica. No copia tareas, comentarios ni auditoría.
+- **`seed_month_people(month_id)`** — arma el equipo de un mes vacío.
 - **`create_month_snapshot` / `restore_month_snapshot`** — checkpoint `jsonb`
-  del roster, las tarifas y el reparto de horas del mes. Restaurar corrige en
-  sitio y repone lo que falte, pero **no borra**: a nadie se le quita del
-  roster (`task_assignees.person_id` es ON DELETE CASCADE y se llevaría las
-  tarjetas asignadas) y ninguna celda de horas se elimina (arrastraría sus
-  comentarios) — las que sobran quedan en 0, que es el mismo anclaje que usa
-  un comentario sobre una celda vacía.
+  del equipo, las tarifas y el reparto de horas. Restaurar corrige en sitio
+  y repone lo que falte, pero **no borra**: las celdas que sobran quedan en 0.
+- **`submit_task_for_review` / `return_task_for_rework`** — circuito de
+  revisión (sección 6.2.2 y 6.2.3).
+- **`set_gestor_check`** — la casilla "planeación lista" de cada Gestor.
+- **`log_daily_time`** — reemplaza en bloque el registro diario de una
+  persona en un día, con sus validaciones (tope de 24 h, proyecto del mes,
+  subproyecto del proyecto).
 
-## 11. Convenciones para extender el proyecto
+## 11. Correo y automatizaciones
+
+- **Bandeja de salida.** Ningún trigger manda correo: encolan una fila en
+  `public.outbox` y la Edge Function `outbox-worker` la envía por Microsoft
+  Graph desde el buzón corporativo, con hasta 5 reintentos. pg_cron la
+  dispara cada minuto. Así un proveedor lento nunca frena una transacción.
+  Se revisa desde *Configuración › Bandeja de salida*.
+- **Correos que salen hoy**: ticket recibido y cerrado, mes liberado,
+  revisor asignado, recordatorio diario de tiempos.
+- **Recordatorio diario.** pg_cron llama cada 15 minutos a
+  `daily-time-request`, que pregunta a la base si toca (`time_request_due()`)
+  y encola un correo por persona con su enlace de registro. Antes sincroniza
+  los calendarios (`graph-calendar-sync`).
+- **Edge Functions**: `invite-user`, `email-to-task`, `outbox-worker`,
+  `daily-time-request`, `graph-calendar-sync`, `time-log`.
+
+Puesta en marcha de Microsoft 365: [`MICROSOFT_365.md`](MICROSOFT_365.md).
+
+## 12. Convenciones para extender el proyecto
 
 1. **Un módulo nuevo = una carpeta en `src/features/`** con
    `api / hooks / components / pages`. La página no llama a Supabase
    directamente.
-2. **Ruta nueva**: entrada `lazy` en `src/routes/router.tsx` (usa el helper
-   `lazyPage`, que además recarga una vez si el chunk quedó obsoleto tras un
-   despliegue) y entrada en `NAV_ITEMS` de `AppShell.tsx`.
+2. **Ruta nueva**: entrada `lazy` en `src/routes/router.tsx` (helper
+   `lazyPage`, que recarga una vez si el chunk quedó obsoleto tras un
+   despliegue) y entrada en `src/lib/navigation.ts` con su `description` y
+   `tips` para el recorrido de bienvenida.
 3. **Cambio de esquema = migración nueva** en `supabase/migrations/`, nunca
-   editar una migración ya aplicada. Después, reflejar el cambio en
-   `src/types/database.types.ts`.
+   editar una ya aplicada. Después, reflejar el cambio en
+   `src/types/database.types.ts`. Ojo: `create or replace function` con una
+   firma distinta **crea una sobrecarga** en vez de reemplazar; hay que
+   `drop` la vieja.
 4. **Toda tabla nueva**: `enable row level security`, `revoke all … from
    anon`, políticas explícitas, y trigger de auditoría si su historial
    importa.
-5. **Permisos**: la política RLS es la regla; el chequeo en `lib/roles.ts`
-   es solo para no mostrar botones que fallarían.
-6. **Colores**: variables CSS de `src/index.css`, que implementa el sistema
-   de diseño de Experia (ver `Experia-Design-System.md` en la raíz). Nunca
-   un hex dentro de un componente: todo color que cambie con el tema va como
-   `var(--token)`. La paleta de marca CEINFES (naranja, morado, azul, verde)
-   y los colores de estado semánticos (`success` / `warning` / `danger`) son
-   sets distintos y no deben mezclarse. Para gráficas, usar `--viz-1..8` en
-   ese orden.
+5. **Permisos**: la política RLS es la regla; `lib/roles.ts` es el espejo
+   para no mostrar botones que fallarían.
+6. **Correos**: encolar en `outbox`, nunca llamar a un servicio externo desde
+   un trigger.
+7. **Cuando un trigger crea o borra filas relacionadas** (subproyecto por
+   defecto, tarea de una actividad), invalidar también esas queries en el
+   frontend: la mutación no se entera.
+8. **Colores**: variables CSS de `src/index.css`, que implementa el sistema
+   de diseño de Experia (`Experia-Design-System.md`). Nunca un hex dentro de
+   un componente. La paleta de marca y los colores de estado (`success` /
+   `warning` / `danger`) no se mezclan. Gráficas con `--viz-1..8`.
+9. **Cargas y correcciones de datos** de un mes concreto van como script en
+   la raíz de `supabase/` (no en `migrations/`), se corren una vez por el SQL
+   Editor y validan antes de escribir (ver `cargue_diciembre_2026.sql`).
 
-## 12. Despliegue
+## 13. Despliegue
 
 Frontend en Cloudflare Pages (`npm run build` → `dist`), backend en Supabase
 hosteado. El SPA routing lo resuelve `wrangler.jsonc`
 (`assets.not_found_handling: "single-page-application"`); **no** usar
-`public/_redirects`, que el validador de Cloudflare rechaza como falso
-positivo de bucle infinito. Procedimiento completo en
+`public/_redirects`. Procedimiento completo en
 [`INSTALACION.md`](INSTALACION.md).
 
-Migraciones: `supabase db push`. Se escribieron y revisaron a mano sin
-`supabase start` (el entorno del proyecto no tiene Docker), así que conviene
-aplicarlas primero contra un proyecto de prueba.
+- Migraciones: `supabase db push` (o pegarlas en orden en el SQL Editor). Se
+  escriben y revisan a mano sin `supabase start` (no hay Docker), así que
+  conviene probarlas primero contra un proyecto de prueba.
+- Edge Functions: `supabase functions deploy <nombre>` después de cambiarlas.
+- El badge de versión (`BuildInfoBadge`) muestra el commit y la hora del
+  build, para confirmar qué versión está sirviendo Cloudflare.
