@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
@@ -72,6 +72,7 @@ export default function TaskBoard({
   const managedProjectIds = useManagedProjectIds()
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null)
+  const boardHeight = useBoardHeight()
 
   const projectById = useMemo(() => {
     const map = new Map<string, Project>()
@@ -147,7 +148,11 @@ export default function TaskBoard({
   }
 
   return (
-    <div className="flex gap-3 overflow-x-auto pb-2">
+    <div
+      ref={boardHeight.ref}
+      style={{ height: boardHeight.height }}
+      className="flex gap-3 overflow-x-auto pb-2"
+    >
       {BOARD_COLUMNS.map((status) => {
         const columnTasks = byColumn.get(status) ?? []
         const isTargetColumn = dropTarget?.status === status
@@ -166,7 +171,7 @@ export default function TaskBoard({
               handleDrop(status)
             }}
             className={cn(
-              "flex w-72 shrink-0 flex-col gap-2 rounded-xl border border-border bg-muted/30 p-2 transition",
+              "flex min-h-0 w-72 shrink-0 flex-col gap-2 rounded-xl border border-border bg-muted/30 p-2 transition",
               isTargetColumn && "border-primary/50 bg-primary/5"
             )}
           >
@@ -194,7 +199,7 @@ export default function TaskBoard({
               )}
             </div>
 
-            <div className="flex min-h-24 flex-col gap-2">
+            <div className="-mx-1 flex min-h-24 flex-1 flex-col gap-2 overflow-y-auto px-1">
               {columnTasks.map((task) => {
                 const project = projectById.get(task.project_id)
 
@@ -267,4 +272,42 @@ export default function TaskBoard({
       })}
     </div>
   )
+}
+
+// Alto del tablero: lo que queda de pantalla desde donde empieza hasta el
+// borde inferior. Así el tablero nunca es más alto que la ventana, cada
+// columna se desplaza por dentro y la barra horizontal queda SIEMPRE a la
+// vista — antes el tablero crecía con la columna más larga y había que bajar
+// hasta el fondo de la página para encontrarla.
+//
+// Se mide en vez de usar un `calc(100svh - …)` fijo porque lo que hay encima
+// (encabezado de la página, filtros que se parten en dos renglones según el
+// ancho) cambia de alto. Se recalcula al cambiar el tamaño de la ventana o de
+// la página. El mínimo evita un tablero inservible en pantallas muy bajas.
+const BOARD_BOTTOM_GAP = 24
+const BOARD_MIN_HEIGHT = 320
+
+function useBoardHeight() {
+  const ref = useRef<HTMLDivElement>(null)
+  const [height, setHeight] = useState<number | undefined>(undefined)
+
+  useLayoutEffect(() => {
+    const measure = () => {
+      const el = ref.current
+      if (!el) return
+      const top = el.getBoundingClientRect().top + window.scrollY
+      const next = Math.max(BOARD_MIN_HEIGHT, Math.floor(window.innerHeight - top - BOARD_BOTTOM_GAP))
+      setHeight((prev) => (prev === next ? prev : next))
+    }
+    measure()
+    window.addEventListener("resize", measure)
+    const observer = new ResizeObserver(measure)
+    observer.observe(document.body)
+    return () => {
+      window.removeEventListener("resize", measure)
+      observer.disconnect()
+    }
+  }, [])
+
+  return { ref, height }
 }
