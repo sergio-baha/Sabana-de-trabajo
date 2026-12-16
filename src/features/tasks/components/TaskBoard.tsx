@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
@@ -72,7 +72,7 @@ export default function TaskBoard({
   const managedProjectIds = useManagedProjectIds()
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null)
-  const boardHeight = useBoardHeight()
+  const scroll = useStickyHorizontalScroll()
 
   const projectById = useMemo(() => {
     const map = new Map<string, Project>()
@@ -148,166 +148,199 @@ export default function TaskBoard({
   }
 
   return (
-    <div
-      ref={boardHeight.ref}
-      style={{ height: boardHeight.height }}
-      className="flex gap-3 overflow-x-auto pb-2"
-    >
-      {BOARD_COLUMNS.map((status) => {
-        const columnTasks = byColumn.get(status) ?? []
-        const isTargetColumn = dropTarget?.status === status
+    <div>
+      <div
+        ref={scroll.boardRef}
+        onScroll={scroll.onBoardScroll}
+        className="flex gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        {BOARD_COLUMNS.map((status) => {
+          const columnTasks = byColumn.get(status) ?? []
+          const isTargetColumn = dropTarget?.status === status
 
-        return (
-          <section
-            key={status}
-            onDragOver={(event) => {
-              if (!draggingId) return
-              event.preventDefault()
-              // Sobre el espacio libre de la columna: insertar al final.
-              setDropTarget({ status, beforeId: null })
-            }}
-            onDrop={(event) => {
-              event.preventDefault()
-              handleDrop(status)
-            }}
-            className={cn(
-              "flex min-h-0 w-72 shrink-0 flex-col gap-2 rounded-xl border border-border bg-muted/30 p-2 transition",
-              isTargetColumn && "border-primary/50 bg-primary/5"
-            )}
-          >
-            {/* Franja de color arriba de la columna: identifica el estado
-                desde lejos, sin depender de leer el título. */}
-            <div
-              aria-hidden
-              className={cn("h-1 w-full shrink-0 rounded-full", STATUS_ACCENT[status])}
-            />
-            <div className="flex items-center gap-2 px-1">
-              <h2 className="text-sm font-semibold">{STATUS_LABELS[status]}</h2>
-              <span className="rounded-full bg-muted px-1.5 text-xs font-medium text-muted-foreground">
-                {columnTasks.length}
-              </span>
-              {canWrite && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="ml-auto size-6"
-                  onClick={() => onNewTask(status)}
-                  aria-label={`Nueva tarea en ${STATUS_LABELS[status]}`}
-                >
-                  <Plus className="size-4" />
-                </Button>
+          return (
+            <section
+              key={status}
+              onDragOver={(event) => {
+                if (!draggingId) return
+                event.preventDefault()
+                // Sobre el espacio libre de la columna: insertar al final.
+                setDropTarget({ status, beforeId: null })
+              }}
+              onDrop={(event) => {
+                event.preventDefault()
+                handleDrop(status)
+              }}
+              className={cn(
+                "flex w-72 shrink-0 flex-col gap-2 rounded-xl border border-border bg-muted/30 p-2 transition",
+                isTargetColumn && "border-primary/50 bg-primary/5"
               )}
-            </div>
+            >
+              {/* Franja de color arriba de la columna: identifica el estado
+                  desde lejos, sin depender de leer el título. */}
+              <div
+                aria-hidden
+                className={cn("h-1 w-full shrink-0 rounded-full", STATUS_ACCENT[status])}
+              />
+              <div className="flex items-center gap-2 px-1">
+                <h2 className="text-sm font-semibold">{STATUS_LABELS[status]}</h2>
+                <span className="rounded-full bg-muted px-1.5 text-xs font-medium text-muted-foreground">
+                  {columnTasks.length}
+                </span>
+                {canWrite && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="ml-auto size-6"
+                    onClick={() => onNewTask(status)}
+                    aria-label={`Nueva tarea en ${STATUS_LABELS[status]}`}
+                  >
+                    <Plus className="size-4" />
+                  </Button>
+                )}
+              </div>
 
-            <div className="-mx-1 flex min-h-24 flex-1 flex-col gap-2 overflow-y-auto px-1">
-              {columnTasks.map((task) => {
-                const project = projectById.get(task.project_id)
+              <div className="flex min-h-24 flex-col gap-2">
+                {columnTasks.map((task) => {
+                  const project = projectById.get(task.project_id)
 
-                return (
-                  <div key={task.id} className="flex flex-col gap-2">
-                    {isTargetColumn && dropTarget?.beforeId === task.id && (
-                      <div className="h-0.5 rounded-full bg-primary" />
-                    )}
-                    <TaskCard
-                      task={task}
-                      projectName={project?.name ?? "—"}
-                      projectColor={project?.color ?? "var(--muted-foreground)"}
-                      assigneeNames={assigneesByTask.get(task.id) ?? []}
-                      monthLabel={monthNameById?.get(task.month_id)}
-                      awaitingMyReview={awaitingMyReview?.has(task.id)}
-                      onDelete={
-                        onDeleteTask &&
-                        canDeleteTask(
-                          profile?.role,
-                          task.created_by,
-                          profile?.id,
-                          managedProjectIds.has(task.project_id)
-                        )
-                          ? () => onDeleteTask(task)
-                          : undefined
-                      }
-                      draggable={canWrite}
-                      isDragging={draggingId === task.id}
-                      onOpen={() => onOpenTask(task)}
-                      onDragStart={(event) => {
-                        setDraggingId(task.id)
-                        event.dataTransfer.effectAllowed = "move"
-                        // Firefox no inicia el arrastre sin datos en el
-                        // dataTransfer, aunque el id se lleve en el estado.
-                        event.dataTransfer.setData("text/plain", task.id)
-                      }}
-                      onDragEnd={endDrag}
-                      onDragOver={(event) => {
-                        if (!draggingId) return
-                        event.preventDefault()
-                        // Evita que el handler de la columna sobrescriba la
-                        // posición precisa con "al final".
-                        event.stopPropagation()
-                        const rect = event.currentTarget.getBoundingClientRect()
-                        const inTopHalf = event.clientY < rect.top + rect.height / 2
-                        const index = columnTasks.findIndex((t) => t.id === task.id)
-                        const next = columnTasks[index + 1]
-                        setDropTarget({
-                          status,
-                          beforeId: inTopHalf ? task.id : (next?.id ?? null),
-                        })
-                      }}
-                    />
-                  </div>
-                )
-              })}
+                  return (
+                    <div key={task.id} className="flex flex-col gap-2">
+                      {isTargetColumn && dropTarget?.beforeId === task.id && (
+                        <div className="h-0.5 rounded-full bg-primary" />
+                      )}
+                      <TaskCard
+                        task={task}
+                        projectName={project?.name ?? "—"}
+                        projectColor={project?.color ?? "var(--muted-foreground)"}
+                        assigneeNames={assigneesByTask.get(task.id) ?? []}
+                        monthLabel={monthNameById?.get(task.month_id)}
+                        awaitingMyReview={awaitingMyReview?.has(task.id)}
+                        onDelete={
+                          onDeleteTask &&
+                          canDeleteTask(
+                            profile?.role,
+                            task.created_by,
+                            profile?.id,
+                            managedProjectIds.has(task.project_id)
+                          )
+                            ? () => onDeleteTask(task)
+                            : undefined
+                        }
+                        draggable={canWrite}
+                        isDragging={draggingId === task.id}
+                        onOpen={() => onOpenTask(task)}
+                        onDragStart={(event) => {
+                          setDraggingId(task.id)
+                          event.dataTransfer.effectAllowed = "move"
+                          // Firefox no inicia el arrastre sin datos en el
+                          // dataTransfer, aunque el id se lleve en el estado.
+                          event.dataTransfer.setData("text/plain", task.id)
+                        }}
+                        onDragEnd={endDrag}
+                        onDragOver={(event) => {
+                          if (!draggingId) return
+                          event.preventDefault()
+                          // Evita que el handler de la columna sobrescriba la
+                          // posición precisa con "al final".
+                          event.stopPropagation()
+                          const rect = event.currentTarget.getBoundingClientRect()
+                          const inTopHalf = event.clientY < rect.top + rect.height / 2
+                          const index = columnTasks.findIndex((t) => t.id === task.id)
+                          const next = columnTasks[index + 1]
+                          setDropTarget({
+                            status,
+                            beforeId: inTopHalf ? task.id : (next?.id ?? null),
+                          })
+                        }}
+                      />
+                    </div>
+                  )
+                })}
 
-              {isTargetColumn && dropTarget?.beforeId === null && (
-                <div className="h-0.5 rounded-full bg-primary" />
-              )}
+                {isTargetColumn && dropTarget?.beforeId === null && (
+                  <div className="h-0.5 rounded-full bg-primary" />
+                )}
 
-              {columnTasks.length === 0 && !isTargetColumn && (
-                <p className="px-1 py-6 text-center text-xs text-muted-foreground">
-                  Sin tarjetas.
-                </p>
-              )}
-            </div>
-          </section>
-        )
-      })}
+                {columnTasks.length === 0 && !isTargetColumn && (
+                  <p className="px-1 py-6 text-center text-xs text-muted-foreground">
+                    Sin tarjetas.
+                  </p>
+                )}
+              </div>
+            </section>
+          )
+        })}
+      </div>
+
+      {/* Barra horizontal propia, pegada al borde inferior de la pantalla
+          mientras el tablero esté a la vista (ver useStickyHorizontalScroll). */}
+      {scroll.overflows && (
+        <div
+          ref={scroll.barRef}
+          onScroll={scroll.onBarScroll}
+          className="sticky bottom-0 z-10 overflow-x-auto bg-background/90 py-1 backdrop-blur"
+        >
+          <div style={{ width: scroll.contentWidth, height: 1 }} />
+        </div>
+      )}
     </div>
   )
 }
 
-// Alto del tablero: lo que queda de pantalla desde donde empieza hasta el
-// borde inferior. Así el tablero nunca es más alto que la ventana, cada
-// columna se desplaza por dentro y la barra horizontal queda SIEMPRE a la
-// vista — antes el tablero crecía con la columna más larga y había que bajar
-// hasta el fondo de la página para encontrarla.
+// Barra horizontal siempre a la vista, SIN recortar las columnas.
 //
-// Se mide en vez de usar un `calc(100svh - …)` fijo porque lo que hay encima
-// (encabezado de la página, filtros que se parten en dos renglones según el
-// ancho) cambia de alto. Se recalcula al cambiar el tamaño de la ventana o de
-// la página. El mínimo evita un tablero inservible en pantallas muy bajas.
-const BOARD_BOTTOM_GAP = 24
-const BOARD_MIN_HEIGHT = 320
+// La barra nativa del tablero vive al final del contenedor: con columnas
+// largas había que bajar hasta el fondo de la página para encontrarla. Un
+// primer arreglo fijó el alto del tablero al de la pantalla, pero eso
+// obligaba a cada columna a desplazarse por dentro y el tablero se veía
+// encajonado. Ahora las columnas crecen completas con la página y la barra
+// nativa se oculta; en su lugar hay una barra "espejo" con `sticky bottom-0`
+// que tiene el mismo ancho de contenido y se sincroniza en ambos sentidos.
+// Sticky la mantiene pegada al borde inferior de la ventana mientras el
+// tablero esté en pantalla, y al llegar al final queda justo debajo de él.
+function useStickyHorizontalScroll() {
+  const boardRef = useRef<HTMLDivElement>(null)
+  const barRef = useRef<HTMLDivElement>(null)
+  const [contentWidth, setContentWidth] = useState(0)
+  const [overflows, setOverflows] = useState(false)
 
-function useBoardHeight() {
-  const ref = useRef<HTMLDivElement>(null)
-  const [height, setHeight] = useState<number | undefined>(undefined)
-
-  useLayoutEffect(() => {
+  useEffect(() => {
+    const board = boardRef.current
+    if (!board) return
     const measure = () => {
-      const el = ref.current
-      if (!el) return
-      const top = el.getBoundingClientRect().top + window.scrollY
-      const next = Math.max(BOARD_MIN_HEIGHT, Math.floor(window.innerHeight - top - BOARD_BOTTOM_GAP))
-      setHeight((prev) => (prev === next ? prev : next))
+      setContentWidth(board.scrollWidth)
+      setOverflows(board.scrollWidth > board.clientWidth + 1)
     }
     measure()
-    window.addEventListener("resize", measure)
     const observer = new ResizeObserver(measure)
-    observer.observe(document.body)
+    observer.observe(board)
+    for (const child of Array.from(board.children)) observer.observe(child)
+    window.addEventListener("resize", measure)
     return () => {
-      window.removeEventListener("resize", measure)
       observer.disconnect()
+      window.removeEventListener("resize", measure)
     }
   }, [])
 
-  return { ref, height }
+  // Al aparecer la barra, arranca en la misma posición que el tablero.
+  useEffect(() => {
+    if (overflows && barRef.current && boardRef.current) {
+      barRef.current.scrollLeft = boardRef.current.scrollLeft
+    }
+  }, [overflows])
+
+  // Cada lado copia al otro solo si difiere: evita el ping-pong de eventos.
+  const onBoardScroll = () => {
+    const board = boardRef.current
+    const bar = barRef.current
+    if (board && bar && bar.scrollLeft !== board.scrollLeft) bar.scrollLeft = board.scrollLeft
+  }
+  const onBarScroll = () => {
+    const board = boardRef.current
+    const bar = barRef.current
+    if (board && bar && board.scrollLeft !== bar.scrollLeft) board.scrollLeft = bar.scrollLeft
+  }
+
+  return { boardRef, barRef, contentWidth, overflows, onBoardScroll, onBarScroll }
 }
