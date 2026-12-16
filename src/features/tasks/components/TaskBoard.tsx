@@ -152,7 +152,7 @@ export default function TaskBoard({
       <div
         ref={scroll.boardRef}
         onScroll={scroll.onBoardScroll}
-        className="flex gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex gap-3 overflow-x-auto pb-2 scrollbar-none"
       >
         {BOARD_COLUMNS.map((status) => {
           const columnTasks = byColumn.get(status) ?? []

@@ -1736,6 +1736,18 @@ a > [data-slot="badge"]:hover,
     background-clip: padding-box;
 }
 
+/* Ocultar la barra de un contenedor que sí se desplaza (p. ej. el tablero de
+   Tareas, que usa una barra espejo fija abajo). Va aquí, fuera de las capas
+   de Tailwind y después de `* { scrollbar-width: … }`: esa regla global no
+   está en capa, así que le gana a cualquier utilidad de Tailwind como
+   `[scrollbar-width:none]` — por eso la barra salía duplicada. */
+.scrollbar-none {
+    scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+    display: none;
+}
+
 /* Anillo naranja que late, para lo que pide atención (campana con pendientes) */
 .attention-pulse {
     border-radius: 9999px;
